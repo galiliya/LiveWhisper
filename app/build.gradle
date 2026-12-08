@@ -25,10 +25,18 @@ android {
 
     signingConfigs {
         release {
-            storeFile file('release-keystore.jks')
-            storePassword (rootProject.file('keystore.properties').exists() ? new Properties().with { p -> rootProject.file('keystore.properties').withInputStream { p.load(it) }; p.getProperty('storePassword', '') } : (System.getenv('KEYSTORE_PASSWORD') ?: ''))
-            keyAlias 'cbwhispers'
-            keyPassword (rootProject.file('keystore.properties').exists() ? new Properties().with { p -> rootProject.file('keystore.properties').withInputStream { p.load(it) }; p.getProperty('keyPassword', '') } : (System.getenv('KEY_PASSWORD') ?: ''))
+            def ksFile = file('release-keystore.jks')
+            def ksPropsFile = rootProject.file('keystore.properties')
+            def ksProps = new Properties()
+            if (ksPropsFile.exists()) {
+                ksPropsFile.withInputStream { ksProps.load(it) }
+            }
+            if (ksFile.exists()) {
+                storeFile ksFile
+                storePassword ksProps.getProperty('storePassword', System.getenv('KEYSTORE_PASSWORD') ?: '')
+                keyAlias ksProps.getProperty('keyAlias', System.getenv('KEY_ALIAS') ?: 'cbwhispers')
+                keyPassword ksProps.getProperty('keyPassword', System.getenv('KEY_PASSWORD') ?: '')
+            }
         }
     }
 
