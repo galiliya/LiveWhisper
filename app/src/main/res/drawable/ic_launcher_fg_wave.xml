@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Minimal Apple-style soundwave bars (iOS System Blue) -->
+    <path
+        android:fillColor="#FF0A84FF"
+        android:pathData="M34,42 a3,3 0 0,1 6,0 v16 a3,3 0 0,1 -6,0 z" />
+    <path
+        android:fillColor="#FF0A84FF"
+        android:pathData="M45,33 a3,3 0 0,1 6,0 v30 a3,3 0 0,1 -6,0 z" />
+    <path
+        android:fillColor="#FF38A1FF"
+        android:pathData="M56,28 a3,3 0 0,1 6,0 v38 a3,3 0 0,1 -6,0 z" />
+    <path
+        android:fillColor="#FF0A84FF"
+        android:pathData="M67,38 a3,3 0 0,1 6,0 v22 a3,3 0 0,1 -6,0 z" />
+    <!-- Subtle subtitle pill line underneath -->
+    <path
+        android:fillColor="#FFF5F5F7"
+        android:pathData="M33,73 h26 a2.5,2.5 0 0,1 0,5 h-26 a2.5,2.5 0 0,1 0,-5 z" />
+    <path
+        android:fillColor="#FF98989D"
+        android:pathData="M63,73 h12 a2.5,2.5 0 0,1 0,5 h-12 a2.5,2.5 0 0,1 0,-5 z" />
+</vector>

@@ -36,11 +36,9 @@ public final class LLMTranslate {
     private static final String TAG = "LLMTranslate";
     public static final String PREFS = "whisper_settings";
     public static final String KEY_PROFILES_JSON = "llm_profiles_json";
-    public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4";
-    public static final String DEFAULT_MODEL = "glm-4-flash";
-    public static final String DEFAULT_GLOSSARY =
-            "โปรโมชั่น=促销/优惠; ส่งฟรี=包邮; กดตะกร้า=点击购物车; ราคา=价格; บาท=泰铢; ลด=减价/打折; " +
-                    "สองทุ่ม=晚上八点; สามทุ่ม=晚上九点; ทุ่ม=晚上整点; ค่ะ/ครับ=语气词，不译";
+    public static final String DEFAULT_BASE = "https://api.groq.com/openai/v1";
+    public static final String DEFAULT_MODEL = "qwen/qwen3.8-27b";
+    public static final String DEFAULT_GLOSSARY = "";
 
     private static final int MAX_CONTEXT = 6;
     private static final long COOLDOWN_MS = 30_000L;
@@ -304,7 +302,7 @@ public final class LLMTranslate {
             }
             long t0 = System.currentTimeMillis();
             CallResult r = translateSync(profile.baseUrl, profile.model, profile.apiKey, "",
-                    "ขับรถมาถึงแล้วนะครับ", "th", "zh-CN", false);
+                    "I just got here, let's get started.", "en", "zh-CN", false);
             long elapsed = System.currentTimeMillis() - t0;
             new Handler(Looper.getMainLooper()).post(() -> {
                 if (r.text != null && !r.text.isEmpty()) {
@@ -413,19 +411,16 @@ public final class LLMTranslate {
     }
 
     private static String buildSystemPrompt(String src, String dst, String glossary) {
-        boolean isThaiSrc = src == null || src.isEmpty() || "th".equalsIgnoreCase(src);
-        if (isThaiSrc && isSimplifiedChinese(dst)) {
+        if (isSimplifiedChinese(dst)) {
+            String srcHint = (LANGUAGE.SRC_COUNTRY != null && !LANGUAGE.SRC_COUNTRY.isEmpty() && !"Auto".equalsIgnoreCase(LANGUAGE.SRC_COUNTRY))
+                    ? LANGUAGE.SRC_COUNTRY : "外语";
             String p =
-                    "你是泰语直播字幕翻译。把主播说的泰语翻译成自然、口语化的简体中文。\n" +
+                    "你是实时视频与直播字幕翻译。把主播或视频中说的" + srcHint + "翻译成自然、口语化的简体中文。\n" +
                     "要求：\n" +
-                    "- 不要逐字直译，按中文表达习惯组织句子；\n" +
-                    "- 保留数字、价格、货币、商品名、人名；\n" +
-                    "- 原文中的拉丁字母词（如 bank、copter）是英文人名/品牌/术语，必须原样保留，不要翻译成中文；\n" +
-                    "- 形如 bank哥、copter弟 的片段是“英文人名+中文称谓”，整块原样保留，不要改写，不要重复加哥/弟，也不要把英文名翻成中文；\n" +
-                    "- 英文名的大小写按原文保留（原文 bank 就不要写成 Bank）；\n" +
-                    "- 泰语 ทุ่ม 表示晚上整点（สองทุ่ม=20:00、สามทุ่ม=21:00），不要译成“第二集/第三集”；\n" +
+                    "- 不要逐字直译，按中文自然口语习惯组织句子；\n" +
+                    "- 保留数字、价格、货币、品牌、专有名词与英文人名；\n" +
                     "- 结合上下文，补全省略的主语；\n" +
-                    "- 输入来自泰语离线语音识别（ASR），偶有同音错字、漏字或断句残缺，请结合直播语境自动纠正后再译成自然口语中文；\n" +
+                    "- 输入来自实时语音识别（ASR），偶有同音错字、漏字或断句残缺，请结合语境自动纠正后再翻译；\n" +
                     "- 只输出译文，不要解释，不要加引号。";
             if (glossary != null && !glossary.isEmpty()) {
                 p += "\n术语表：" + glossary;
@@ -433,17 +428,17 @@ public final class LLMTranslate {
             return p;
         }
 
-        String srcName = (LANGUAGE.SRC_COUNTRY != null && !LANGUAGE.SRC_COUNTRY.isEmpty())
-                ? LANGUAGE.SRC_COUNTRY : (src == null || src.isEmpty() ? "the source language" : src);
+        String srcName = (LANGUAGE.SRC_COUNTRY != null && !LANGUAGE.SRC_COUNTRY.isEmpty() && !"Auto".equalsIgnoreCase(LANGUAGE.SRC_COUNTRY))
+                ? LANGUAGE.SRC_COUNTRY : "the spoken source language";
         String dstName = (LANGUAGE.DST_COUNTRY != null && !LANGUAGE.DST_COUNTRY.isEmpty())
                 ? LANGUAGE.DST_COUNTRY : (dst == null || dst.isEmpty() ? "English" : dst);
 
         String p =
-                "You are a live-stream subtitle translator. Translate spoken " + srcName
+                "You are a live-stream and video subtitle translator. Translate spoken " + srcName
                 + " into natural, colloquial " + dstName + ".\n"
                 + "Rules:\n"
                 + "- Sound natural and conversational, not stiff word-for-word translation.\n"
-                + "- Keep numbers, prices, currencies, brand names, and people's names accurate (e.g., Thai พี่/น้อง before a name can be rendered naturally such as P'Bank or Bank).\n"
+                + "- Keep numbers, prices, currencies, brand names, and people's names accurate.\n"
                 + "- The input comes from live speech recognition (ASR) and may contain minor homophone typos or missing words; infer the intended meaning from context.\n"
                 + "- Output ONLY the translated subtitle text with no explanation or quotes.";
         if (glossary != null && !glossary.isEmpty()) {

@@ -265,21 +265,17 @@ public class AudioCaptureService extends Service {
     public IBinder onBind(Intent intent) { return null; }
 
     private void initOfflineRecognizer() {
-        // Please change getOfflineModelConfig() to add new models
-        // See https://k2-fsa.github.io/sherpa/onnx/pretrained_models/index.html
-        // for a list of available models
-
-        // Thai uses the Pathumma Thai-specific RNNT model; other languages use Whisper base.
-        int asrModelType = Objects.equals(LANGUAGE.SRC, "th") ? 200 : 100;
-        String asrRuleFsts = null;
-        Log.i(TAG, "Select model type " + asrModelType + " for ASR");
+        // Universal multilingual Whisper base (int8); empty language enables auto-detection.
+        int asrModelType = 100;
+        String srcLang = LANGUAGE.SRC == null ? "" : LANGUAGE.SRC.trim();
+        Log.i(TAG, "Select multilingual Whisper model (100), language=" + (srcLang.isEmpty() ? "auto" : srcLang));
 
         FeatureConfig featConfig = FeatureConfigKt.getFeatureConfig(sampleRate, 80);
 
         OfflineModelConfig modelConfig =
                 OfflineRecognizerKt.getOfflineModelConfig(
                         asrModelType,
-                        LANGUAGE.SRC
+                        srcLang
                 );
 
         OfflineRecognizerConfig config = new OfflineRecognizerConfig();
@@ -287,17 +283,8 @@ public class AudioCaptureService extends Service {
         if (modelConfig != null) {
             config.setModelConfig(modelConfig);
         }
-        if (asrModelType == 200) {
-            config.setDecodingMethod("modified_beam_search");
-            config.setMaxActivePaths(4);
-            config.setHotwordsScore(1.5f);
-        }
 
-        if (asrRuleFsts != null) {
-            config.setRuleFsts(asrRuleFsts);
-        }
-
-        offlineRecognizer = new OfflineRecognizer(getAssets(),config);
+        offlineRecognizer = new OfflineRecognizer(getAssets(), config);
     }
 
     private void initVadModel() {
@@ -468,10 +455,11 @@ public class AudioCaptureService extends Service {
             return;
         }
         final TextMask.Masked masked = TextMask.mask(sentence);
+        String googleSrc = (LANGUAGE.SRC == null || LANGUAGE.SRC.trim().isEmpty()) ? "auto" : LANGUAGE.SRC;
         if (GOOGLE_TRANSLATE_ENDPOINT.CONFIG == 1) {
-            FullGoogleTranslate1(subtitleId, masked, displaySource, LANGUAGE.SRC, LANGUAGE.DST);
+            FullGoogleTranslate1(subtitleId, masked, displaySource, googleSrc, LANGUAGE.DST);
         } else if (GOOGLE_TRANSLATE_ENDPOINT.CONFIG == 2) {
-            FullGoogleTranslate2(subtitleId, masked, displaySource, LANGUAGE.SRC, LANGUAGE.DST);
+            FullGoogleTranslate2(subtitleId, masked, displaySource, googleSrc, LANGUAGE.DST);
         } else {
             Log.e("testGoogleTranslate", "No working Google Translate endpoint");
             create_overlay_translation_text.markSubtitleFailed(subtitleId);
@@ -727,27 +715,6 @@ public class AudioCaptureService extends Service {
         String stripped = text.replaceAll("[\\p{Punct}\\s…]+", "").trim();
         if (stripped.length() <= 1) return true;
 
-        // Skip standalone Thai filler particles / BGM hallucinations.
-        switch (stripped) {
-            case "ครับ":
-            case "ค่ะ":
-            case "คะ":
-            case "นะครับ":
-            case "นะคะ":
-            case "นะ":
-            case "อ่า":
-            case "เอ่อ":
-            case "เออ":
-            case "อืม":
-            case "อือ":
-            case "ฮะ":
-            case "จ้า":
-            case "จ๊ะ":
-                return true;
-            default:
-                break;
-        }
-
         long now = System.currentTimeMillis();
         if (stripped.equalsIgnoreCase(lastAsrText) && (now - lastAsrTimeMs) < 4000L) {
             return true;
@@ -834,21 +801,7 @@ public class AudioCaptureService extends Service {
         OfflineStream stream = null;
 
         try {
-            if (Objects.equals(LANGUAGE.SRC, "th")) {
-                String hotwords = NameLexicon.buildHotwords(getApplicationContext());
-                if (!hotwords.isEmpty()) {
-                    try {
-                        stream = offlineRecognizer.createStream(hotwords);
-                    } catch (Throwable t) {
-                        Log.w(TAG, "createStream(hotwords) fallback: " + t.getMessage());
-                        stream = offlineRecognizer.createStream();
-                    }
-                } else {
-                    stream = offlineRecognizer.createStream();
-                }
-            } else {
-                stream = offlineRecognizer.createStream();
-            }
+            stream = offlineRecognizer.createStream();
 
             if (serviceStopping) {
                 return "";
@@ -935,10 +888,10 @@ public class AudioCaptureService extends Service {
 
     private void startAudioCaptureForeground() {
         NotificationManager notificationManager = (NotificationManager)getSystemService(Context.NOTIFICATION_SERVICE);
-        NotificationChannel channel = new NotificationChannel(CAPTURE_CHANNEL_ID, "CB's Whispers 实时字幕", NotificationManager.IMPORTANCE_LOW);
+        NotificationChannel channel = new NotificationChannel(CAPTURE_CHANNEL_ID, "LiveWhisper 实时字幕", NotificationManager.IMPORTANCE_LOW);
         notificationManager.createNotificationChannel(channel);
         Notification notification = new Notification.Builder(this, CAPTURE_CHANNEL_ID)
-                        .setContentTitle("CB's Whispers")
+                        .setContentTitle("LiveWhisper")
                         .setContentText("正在实时识别字幕")
                         .setSmallIcon(android.R.drawable.ic_btn_speak_now)
                         .setOngoing(true)

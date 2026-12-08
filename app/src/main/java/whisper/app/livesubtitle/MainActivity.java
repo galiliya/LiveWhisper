@@ -852,6 +852,8 @@ public class MainActivity extends AppCompatActivity {
             src_countries_dialects.put(supported_languages.get(i), src_dialects[i]);
         }
         Collections.sort(supported_languages);
+        supported_languages.add(0, "Auto");
+        src_countries_dialects.put("Auto", "");
         ArrayAdapter<String> adapter = new ArrayAdapter<String>(this, R.layout.spinner_textview_align, supported_languages) {
             @Override
             public View getView(int position, View convertView, ViewGroup parent) {
@@ -879,7 +881,7 @@ public class MainActivity extends AppCompatActivity {
         };
         adapter.setDropDownViewResource(R.layout.spinner_textview_align);
         spinner_src_languages.setAdapter(adapter);
-        spinner_src_languages.setSelection(supported_languages.indexOf("Thai"));
+        spinner_src_languages.setSelection(0);
     }
 
     public void setup_dst_spinner(ArrayList<String> supported_languages) {
@@ -921,6 +923,7 @@ public class MainActivity extends AppCompatActivity {
             return "";
         }
         switch (name) {
+            case "Auto": return "自动检测";
             case "Thai": return "泰语";
             case "Chinese (Simplified)": return "简体中文";
             case "Chinese (Traditional)": return "繁体中文";

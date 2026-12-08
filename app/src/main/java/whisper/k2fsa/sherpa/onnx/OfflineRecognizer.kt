@@ -1046,13 +1046,14 @@ fun getOfflineModelConfig(
 
             return OfflineModelConfig(
                 whisper = OfflineWhisperModelConfig(
-                    encoder = "$modelDir/tiny-encoder.int8.onnx",
-                    decoder = "$modelDir/tiny-decoder.int8.onnx",
+                    encoder = "$modelDir/base-encoder.int8.onnx",
+                    decoder = "$modelDir/base-decoder.int8.onnx",
                     language = language,
                     task = "transcribe",
                 ),
-                tokens = "$modelDir/tiny-tokens.txt",
+                tokens = "$modelDir/base-tokens.txt",
                 modelType = "whisper",
+                numThreads = 4,
             )
         }
 

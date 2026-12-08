@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">CB\'s Whispers</string>
+    <string name="app_name">LiveWhisper</string>
     <string name="app_display_title">实时字幕</string>
 
     <!-- 主界面 -->
     <string name="section_languages">语言设置</string>
     <string name="voice_language">原声语言</string>
-    <string name="spinner_src_languages">选择直播原声语言</string>
+    <string name="spinner_src_languages">选择原声语言</string>
     <string name="translation_language">字幕语言</string>
     <string name="spinner_dst_languages">选择字幕目标语言</string>
     <string name="toggle_overlay">启动悬浮字幕</string>
@@ -29,7 +29,7 @@
     <string name="settings_title">翻译设置</string>
     <string name="settings_subtitle">默认配置可直接工作，高级项按需展开</string>
     <string name="settings_llm_enable_title">大模型翻译</string>
-    <string name="settings_llm_enable_desc">需联网，泰语直播口语翻译更自然</string>
+    <string name="settings_llm_enable_desc">需联网，直播/视频口语翻译更自然</string>
     <string name="settings_cloud_asr_title">云端高精度识别</string>
     <string name="settings_cloud_asr_desc">关闭或异常时自动用本地离线识别</string>
     <string name="settings_cloud_asr_key_hint">留空则自动复用下方同供应商 Key</string>
@@ -56,9 +56,9 @@
     <string name="settings_base_url_label">接口地址 (Base URL)</string>
     <string name="settings_base_url_hint">https://open.bigmodel.cn/api/paas/v4</string>
     <string name="settings_glossary_label">术语表（分号分隔）</string>
-    <string name="settings_glossary_hint">例如：โปรโมชั่น=促销; ส่งฟรี=包邮</string>
-    <string name="settings_names_label">人名表（每行：泰语=英文名|m）</string>
-    <string name="settings_names_hint">每行一个映射，保持英文人名原样输出</string>
+    <string name="settings_glossary_hint">例如：GPU=显卡; RAG=检索增强</string>
+    <string name="settings_names_label">专有名词表（每行：原词=译名）</string>
+    <string name="settings_names_hint">每行一条，用于固定人名或术语译法</string>
     <string name="action_save">保存</string>
     <string name="action_cancel">取消</string>
     <string name="toast_settings_saved">翻译设置已保存</string>
