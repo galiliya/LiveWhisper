@@ -1,0 +1,20 @@
+# Gradle & Android Studio
+.gradle/
+build/
+app/build/
+local.properties
+.idea/
+*.iml
+.DS_Store
+
+# Signing keys (keep locally / back up separately)
+*.jks
+*.keystore
+keystore.properties
+
+# Large ONNX ASR/VAD models (>100MB; see MODELS.md)
+*.onnx
+
+# Temporary test screenshots
+shot_*.png
+crop_*.png

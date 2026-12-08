@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="horizontal"
+    android:paddingTop="4dp"
+    android:paddingBottom="4dp">
+
+    <!-- 最新句左侧 iOS 蓝胶囊竖条（历史句设为 invisible） -->
+    <View
+        android:id="@+id/view_latest_indicator"
+        android:layout_width="3dp"
+        android:layout_height="match_parent"
+        android:layout_marginTop="2dp"
+        android:layout_marginEnd="8dp"
+        android:layout_marginBottom="2dp"
+        android:background="@drawable/bg_latest_indicator" />
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+        <!-- 泰语原文 -->
+        <TextView
+            android:id="@+id/text_subtitle_src"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:lineSpacingMultiplier="1.15"
+            android:textColor="@color/subtitle_src_latest"
+            android:textSize="12.5sp" />
+
+        <!-- 中文译文 -->
+        <TextView
+            android:id="@+id/text_subtitle_dst"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="1dp"
+            android:fontFamily="sans-serif-medium"
+            android:lineSpacingMultiplier="1.2"
+            android:textColor="@color/subtitle_dst_latest"
+            android:textSize="18.5sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+</LinearLayout>

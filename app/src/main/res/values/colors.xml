@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Apple SwiftUI Dark Mode 阶梯表面 -->
+    <color name="bg_canvas">#FF000000</color>
+    <color name="bg_surface">#FF1C1C1E</color>
+    <color name="bg_surface_elevated">#FF2C2C2E</color>
+    <color name="bg_input">#FF2C2C2E</color>
+
+    <!-- 极细分割线（iOS Hairline） -->
+    <color name="border_subtle">#FF38383A</color>
+    <color name="border_default">#FF48484A</color>
+
+    <!-- 文字层级（iOS Label Hierarchy） -->
+    <color name="text_primary">#FFF5F5F7</color>
+    <color name="text_secondary">#FF98989D</color>
+    <color name="text_muted">#FF636366</color>
+    <color name="text_on_accent">#FFFFFFFF</color>
+
+    <!-- Apple iOS 系统强调色（无紫色） -->
+    <color name="accent_primary">#FF0A84FF</color>
+    <color name="accent_primary_pressed">#FF0066CC</color>
+    <color name="accent_disabled">#FF1D3A5F</color>
+
+    <!-- 状态色 -->
+    <color name="status_active">#FF30D158</color>
+    <color name="status_paused">#FFFF9F0A</color>
+    <color name="status_idle">#FF636366</color>
+    <color name="status_danger">#FFFF453A</color>
+    <color name="status_danger_pressed">#FFD7332A</color>
+
+    <!-- 按压水波纹 -->
+    <color name="ripple_on_dark">#1FFFFFFF</color>
+    <color name="ripple_on_accent">#33000000</color>
+
+    <!-- 悬浮字幕窗（iOS 暗黑磨砂玻璃质感） -->
+    <color name="overlay_bg">#E81C1C1E</color>
+    <color name="overlay_border">#2BFFFFFF</color>
+    <color name="overlay_divider">#1FFFFFFF</color>
+    <color name="overlay_grabber">#4DFFFFFF</color>
+    <color name="overlay_chip_bg">#1FFFFFFF</color>
+    <color name="overlay_chip_border">#26FFFFFF</color>
+    <color name="overlay_pause_active_bg">#2930D158</color>
+    <color name="overlay_pause_active_border">#4D30D158</color>
+    <color name="overlay_pill_bg">#F00A84FF</color>
+    <color name="overlay_mic_bg_off">#CC1C1C1E</color>
+    <color name="overlay_mic_stroke_off">#4D98989D</color>
+    <color name="overlay_mic_bg_on">#E630D158</color>
+    <color name="overlay_mic_stroke_on">#80FFFFFF</color>
+    <color name="subtitle_dst_latest">#FFF5F5F7</color>
+    <color name="subtitle_dst_history">#FFB5B5BA</color>
+    <color name="subtitle_src_latest">#FFC7C7CC</color>
+    <color name="subtitle_src_history">#FF8E8E93</color>
+
+    <!-- 兼容保留基础色 -->
+    <color name="black">#FF000000</color>
+    <color name="white">#FFFFFFFF</color>
+    <color name="lightGrayishWhite">#FFF5F5F7</color>
+    <color name="semi_transparent_black">#80000000</color>
+</resources>

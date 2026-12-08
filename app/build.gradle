@@ -1,0 +1,64 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+}
+
+android {
+    namespace 'whisper.app.livesubtitle'
+    compileSdk 33
+    buildToolsVersion '35.0.0'
+	useLibrary 'org.apache.http.legacy'
+
+    defaultConfig {
+        applicationId "whisper.app.livesubtitle.zipformer"
+        minSdk 29
+        targetSdk 33
+        versionCode 1
+        versionName "1.0.0-zf"
+
+        ndk {
+            abiFilters 'arm64-v8a'
+        }
+
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    signingConfigs {
+        release {
+            storeFile file('release-keystore.jks')
+            storePassword (rootProject.file('keystore.properties').exists() ? new Properties().with { p -> rootProject.file('keystore.properties').withInputStream { p.load(it) }; p.getProperty('storePassword', '') } : (System.getenv('KEYSTORE_PASSWORD') ?: ''))
+            keyAlias 'cbwhispers'
+            keyPassword (rootProject.file('keystore.properties').exists() ? new Properties().with { p -> rootProject.file('keystore.properties').withInputStream { p.load(it) }; p.getProperty('keyPassword', '') } : (System.getenv('KEY_PASSWORD') ?: ''))
+        }
+    }
+
+    buildTypes {
+        release {
+            signingConfig signingConfigs.release
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = '17'
+    }
+}
+
+dependencies {
+    implementation fileTree(dir: 'libs', include: ['*.jar', '*.aar'])
+
+    implementation 'androidx.core:core-ktx:1.7.0'
+    implementation 'androidx.appcompat:appcompat:1.6.1'
+    implementation 'com.google.android.material:material:1.9.0'
+    implementation 'androidx.constraintlayout:constraintlayout:2.1.4'
+    //implementation 'androidx.lifecycle:lifecycle-runtime-ktx:2.5.2'
+    //implementation 'org.jbundle.util.osgi.wrapped:org.jbundle.util.osgi.wrapped.org.apache.http.client:4.1.2'
+
+    testImplementation 'junit:junit:4.13.2'
+    androidTestImplementation 'androidx.test.ext:junit:1.1.5'
+    androidTestImplementation 'androidx.test.espresso:espresso-core:3.5.1'
+}

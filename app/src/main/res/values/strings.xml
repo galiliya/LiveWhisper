@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">CB\'s Whispers</string>
+    <string name="app_display_title">实时字幕</string>
+
+    <!-- 主界面 -->
+    <string name="section_languages">语言设置</string>
+    <string name="voice_language">原声语言</string>
+    <string name="spinner_src_languages">选择直播原声语言</string>
+    <string name="translation_language">字幕语言</string>
+    <string name="spinner_dst_languages">选择字幕目标语言</string>
+    <string name="toggle_overlay">启动悬浮字幕</string>
+    <string name="toggle_overlay_stop">停止悬浮字幕</string>
+    <string name="translation_settings">翻译设置</string>
+    <string name="use_offline_mode">使用离线模式</string>
+    <string name="debug_mode">显示调试状态</string>
+
+    <!-- 识别预览与状态 -->
+    <string name="status_idle">未开启</string>
+    <string name="status_overlay_ready">已暂停</string>
+    <string name="status_recognizing">识别中</string>
+    <string name="live_preview_title">实时识别</string>
+    <string name="label_current_recognition">当前识别</string>
+    <string name="label_recent_sentences">最近句子</string>
+    <string name="recognized_words">等待捕获直播语音…</string>
+    <string name="recognized_sentences">识别完成后的句子将显示在这里</string>
+
+    <!-- 翻译设置面板 -->
+    <string name="settings_title">翻译设置</string>
+    <string name="settings_subtitle">默认配置可直接工作，高级项按需展开</string>
+    <string name="settings_llm_enable_title">大模型翻译</string>
+    <string name="settings_llm_enable_desc">需联网，泰语直播口语翻译更自然</string>
+    <string name="settings_cloud_asr_title">云端高精度识别</string>
+    <string name="settings_cloud_asr_desc">关闭或异常时自动用本地离线识别</string>
+    <string name="settings_cloud_asr_key_hint">留空则自动复用下方同供应商 Key</string>
+    <string name="settings_cloud_asr_url_hint">https://api.groq.com/openai/v1</string>
+    <string name="settings_cloud_asr_model_hint">默认 whisper-large-v3-turbo</string>
+    <string name="settings_font_size_label">字幕字号</string>
+    <string name="settings_font_small">小</string>
+    <string name="settings_font_medium">标准</string>
+    <string name="settings_font_large">大</string>
+    <string name="settings_api_key_label">API Key</string>
+    <string name="settings_api_key_hint">仅保存在本机，留空则用基础翻译</string>
+    <string name="settings_model_label">模型</string>
+    <string name="settings_model_hint">默认 glm-4-flash</string>
+    <string name="settings_model_hint_dynamic">可手动填写或点右侧拉取</string>
+    <string name="settings_provider_label">供应商</string>
+    <string name="settings_profiles_header">模型优先级（按顺序自动切换）</string>
+    <string name="settings_add_profile">+ 添加模型</string>
+    <string name="settings_fetch_models">拉取模型</string>
+    <string name="settings_test_latency">测试延迟</string>
+    <string name="settings_delete_profile">删除</string>
+    <string name="settings_advanced_toggle">高级设置</string>
+    <string name="settings_advanced_desc">接口地址、术语表、人名表</string>
+    <string name="settings_advanced_desc_lexicon">术语表、人名表</string>
+    <string name="settings_base_url_label">接口地址 (Base URL)</string>
+    <string name="settings_base_url_hint">https://open.bigmodel.cn/api/paas/v4</string>
+    <string name="settings_glossary_label">术语表（分号分隔）</string>
+    <string name="settings_glossary_hint">例如：โปรโมชั่น=促销; ส่งฟรี=包邮</string>
+    <string name="settings_names_label">人名表（每行：泰语=英文名|m）</string>
+    <string name="settings_names_hint">每行一个映射，保持英文人名原样输出</string>
+    <string name="action_save">保存</string>
+    <string name="action_cancel">取消</string>
+    <string name="toast_settings_saved">翻译设置已保存</string>
+
+    <!-- 悬浮字幕窗 -->
+    <string name="overlay_status_listening">识别中</string>
+    <string name="overlay_status_paused">已暂停</string>
+    <string name="overlay_mode_bilingual">双语</string>
+    <string name="overlay_mode_zh_only">仅译文</string>
+    <string name="overlay_scroll_to_bottom">↓ 回到底部</string>
+    <string name="overlay_resize_desc">拖动调整字幕窗大小</string>
+    <string name="overlay_close_desc">关闭悬浮字幕</string>
+    <string name="overlay_lock_label">锁定</string>
+    <string name="overlay_lock_desc">锁定字幕并允许点击穿透</string>
+    <string name="overlay_unlock_label">解锁字幕</string>
+    <string name="overlay_translate_failed">（翻译失败）</string>
+    <string name="overlay_listening_hint">正在监听直播音频…</string>
+    <string name="overlay_paused_hint">已暂停识别，点击左上角继续</string>
+</resources>

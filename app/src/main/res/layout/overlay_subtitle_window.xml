@@ -1,0 +1,195 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/overlay_subtitle_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/bg_overlay_window">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical">
+
+        <!-- 紧凑 36dp 一体化顶栏：左 暂停/继续 | 中 抓手拖动区 | 右 双语切换 + 关闭 -->
+        <LinearLayout
+            android:id="@+id/overlay_top_bar"
+            android:layout_width="match_parent"
+            android:layout_height="38dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="10dp"
+            android:paddingEnd="8dp">
+
+            <!-- 暂停/继续胶囊 -->
+            <LinearLayout
+                android:id="@+id/btn_overlay_pause_toggle"
+                android:layout_width="wrap_content"
+                android:layout_height="26dp"
+                android:background="@drawable/bg_overlay_pause_active"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="9dp"
+                android:paddingEnd="10dp">
+
+                <View
+                    android:id="@+id/view_overlay_status_dot"
+                    android:layout_width="6dp"
+                    android:layout_height="6dp"
+                    android:layout_marginEnd="5dp"
+                    android:background="@drawable/bg_status_dot" />
+
+                <TextView
+                    android:id="@+id/text_overlay_pause_label"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/overlay_status_listening"
+                    android:textColor="@color/text_primary"
+                    android:textSize="11.5sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <!-- 中间拖动抓手区 -->
+            <FrameLayout
+                android:id="@+id/overlay_drag_area"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1">
+
+                <View
+                    android:layout_width="32dp"
+                    android:layout_height="4dp"
+                    android:layout_gravity="center"
+                    android:background="@drawable/bg_overlay_grabber" />
+            </FrameLayout>
+
+            <!-- 双语 / 仅中文 胶囊 -->
+            <TextView
+                android:id="@+id/btn_overlay_bilingual_toggle"
+                android:layout_width="wrap_content"
+                android:layout_height="26dp"
+                android:layout_marginEnd="6dp"
+                android:background="@drawable/bg_overlay_chip"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:minWidth="44dp"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
+                android:text="@string/overlay_mode_bilingual"
+                android:textColor="@color/text_primary"
+                android:textSize="11.5sp" />
+
+            <!-- 锁定穿透按钮 -->
+            <TextView
+                android:id="@+id/btn_overlay_lock"
+                android:layout_width="wrap_content"
+                android:layout_height="26dp"
+                android:layout_marginEnd="6dp"
+                android:background="@drawable/bg_overlay_chip"
+                android:clickable="true"
+                android:contentDescription="@string/overlay_lock_desc"
+                android:focusable="true"
+                android:gravity="center"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:text="@string/overlay_lock_label"
+                android:textColor="@color/text_secondary"
+                android:textSize="11.5sp" />
+
+            <!-- 一体化关闭按钮 -->
+            <TextView
+                android:id="@+id/btn_overlay_close"
+                android:layout_width="26dp"
+                android:layout_height="26dp"
+                android:background="@drawable/bg_overlay_close"
+                android:clickable="true"
+                android:contentDescription="@string/overlay_close_desc"
+                android:focusable="true"
+                android:gravity="center"
+                android:includeFontPadding="false"
+                android:text="×"
+                android:textColor="@color/text_secondary"
+                android:textSize="16sp" />
+        </LinearLayout>
+
+        <!-- 极细分隔线 -->
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="0.5dp"
+            android:background="@color/overlay_divider" />
+
+        <!-- 可滚动双语字幕历史（紧贴顶栏自然排布，无上方留白） -->
+        <ScrollView
+            android:id="@+id/overlay_subtitle_scroll"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:clipToPadding="false"
+            android:fadingEdgeLength="14dp"
+            android:overScrollMode="never"
+            android:paddingStart="12dp"
+            android:paddingTop="4dp"
+            android:paddingEnd="12dp"
+            android:paddingBottom="10dp"
+            android:requiresFadingEdge="vertical"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:id="@+id/overlay_subtitle_list"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/text_overlay_placeholder"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:paddingTop="8dp"
+                    android:paddingBottom="8dp"
+                    android:text="@string/overlay_listening_hint"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="14sp" />
+            </LinearLayout>
+        </ScrollView>
+    </LinearLayout>
+
+    <!-- 回到底部悬浮胶囊 -->
+    <TextView
+        android:id="@+id/btn_overlay_scroll_bottom"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginBottom="8dp"
+        android:background="@drawable/bg_pill_accent"
+        android:clickable="true"
+        android:focusable="true"
+        android:gravity="center"
+        android:minHeight="32dp"
+        android:paddingStart="12dp"
+        android:paddingTop="4dp"
+        android:paddingEnd="12dp"
+        android:paddingBottom="4dp"
+        android:text="@string/overlay_scroll_to_bottom"
+        android:textColor="@color/text_on_accent"
+        android:textSize="12sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
+
+    <!-- 右下角缩放手柄 -->
+    <TextView
+        android:id="@+id/overlay_resize_handle"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:layout_gravity="bottom|end"
+        android:background="@android:color/transparent"
+        android:contentDescription="@string/overlay_resize_desc"
+        android:gravity="bottom|end"
+        android:paddingEnd="8dp"
+        android:paddingBottom="5dp"
+        android:text="⤡"
+        android:textColor="@color/text_secondary"
+        android:textSize="16sp" />
+</FrameLayout>

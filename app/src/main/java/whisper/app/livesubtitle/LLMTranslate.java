@@ -1,0 +1,559 @@
+package whisper.app.livesubtitle;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Log;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Deque;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * Multi-provider ordered LLM translation (OpenAI-compatible chat completions).
+ * Supports ordered failover with automatic 429/quota cooldown, /models discovery, and latency testing.
+ */
+public final class LLMTranslate {
+    private static final String TAG = "LLMTranslate";
+    public static final String PREFS = "whisper_settings";
+    public static final String KEY_PROFILES_JSON = "llm_profiles_json";
+    public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4";
+    public static final String DEFAULT_MODEL = "glm-4-flash";
+    public static final String DEFAULT_GLOSSARY =
+            "โปรโมชั่น=促销/优惠; ส่งฟรี=包邮; กดตะกร้า=点击购物车; ราคา=价格; บาท=泰铢; ลด=减价/打折; " +
+                    "สองทุ่ม=晚上八点; สามทุ่ม=晚上九点; ทุ่ม=晚上整点; ค่ะ/ครับ=语气词，不译";
+
+    private static final int MAX_CONTEXT = 6;
+    private static final long COOLDOWN_MS = 30_000L;
+    private static final Deque<String[]> CONTEXT = new ArrayDeque<>();
+    private static String lastLangPair = "";
+    private static final Map<String, Long> COOLDOWN_UNTIL = new ConcurrentHashMap<>();
+
+    public static final class ProviderPreset {
+        public final String id;
+        public final String label;
+        public final String baseUrl;
+        public final String defaultModel;
+        public final List<String> recommendedModels;
+
+        public ProviderPreset(String id, String label, String baseUrl, String defaultModel, String... models) {
+            this.id = id;
+            this.label = label;
+            this.baseUrl = baseUrl;
+            this.defaultModel = defaultModel;
+            this.recommendedModels = Arrays.asList(models);
+        }
+    }
+
+    public static final List<ProviderPreset> PRESETS = Collections.unmodifiableList(Arrays.asList(
+            new ProviderPreset("groq", "Groq", "https://api.groq.com/openai/v1", "qwen/qwen3.8-27b",
+                    "qwen/qwen3.8-27b", "openai/gpt-oss-20b", "openai/gpt-oss-120b"),
+            new ProviderPreset("gemini", "Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-flash-lite-latest",
+                    "gemini-flash-lite-latest", "gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-flash-latest"),
+            new ProviderPreset("zhipu", "智谱 GLM", "https://open.bigmodel.cn/api/paas/v4", "glm-4-flash",
+                    "glm-4-flash", "glm-4.5-flash", "glm-4-air"),
+            new ProviderPreset("bailian_intl", "阿里百炼 (国际)", "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", "qwen-turbo",
+                    "qwen-turbo", "qwen-flash", "qwen-plus"),
+            new ProviderPreset("bailian_cn", "阿里百炼 (国内)", "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-turbo",
+                    "qwen-turbo", "qwen-flash", "qwen-plus"),
+            new ProviderPreset("deepseek", "DeepSeek", "https://api.deepseek.com/v1", "deepseek-chat",
+                    "deepseek-chat"),
+            new ProviderPreset("openai", "OpenAI", "https://api.openai.com/v1", "gpt-4.1-nano",
+                    "gpt-4.1-nano", "gpt-4o-mini", "gpt-4.1-mini"),
+            new ProviderPreset("custom", "自定义 (OpenAI 兼容)", "", "")
+    ));
+
+    public static final class Profile {
+        public String provider;
+        public String baseUrl;
+        public String model;
+        public String apiKey;
+
+        public Profile(String provider, String baseUrl, String model, String apiKey) {
+            this.provider = provider == null ? "custom" : provider;
+            this.baseUrl = baseUrl == null ? "" : baseUrl.trim();
+            this.model = model == null ? "" : model.trim();
+            this.apiKey = apiKey == null ? "" : apiKey.trim();
+        }
+
+        public boolean isReady() {
+            return !baseUrl.isEmpty() && !model.isEmpty() && !apiKey.isEmpty();
+        }
+
+        public String cooldownKey() {
+            return baseUrl + "|" + model + "|" + apiKey.hashCode();
+        }
+    }
+
+    public interface Callback {
+        void onResult(String translation); // null means all LLM profiles failed -> caller falls back
+    }
+
+    public interface FetchModelsCallback {
+        void onResult(boolean ok, List<String> models, String errorMessage);
+    }
+
+    public interface TestCallback {
+        void onResult(boolean ok, long elapsedMs, String detail);
+    }
+
+    private static final class CallResult {
+        final String text;
+        final int httpCode;
+        final String error;
+
+        CallResult(String text, int httpCode, String error) {
+            this.text = text;
+            this.httpCode = httpCode;
+            this.error = error;
+        }
+    }
+
+    private LLMTranslate() {}
+
+    public static SharedPreferences prefs(Context c) {
+        return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    }
+
+    public static ProviderPreset findPreset(String id) {
+        if (id != null) {
+            for (ProviderPreset p : PRESETS) {
+                if (p.id.equals(id)) return p;
+            }
+        }
+        return PRESETS.get(PRESETS.size() - 1);
+    }
+
+    public static int findPresetIndex(String id) {
+        if (id != null) {
+            for (int i = 0; i < PRESETS.size(); i++) {
+                if (PRESETS.get(i).id.equals(id)) return i;
+            }
+        }
+        return PRESETS.size() - 1;
+    }
+
+    public static String detectProviderByUrl(String baseUrl) {
+        if (baseUrl == null) return "custom";
+        String u = baseUrl.toLowerCase(Locale.ROOT);
+        if (u.contains("api.groq.com")) return "groq";
+        if (u.contains("generativelanguage.googleapis.com")) return "gemini";
+        if (u.contains("open.bigmodel.cn")) return "zhipu";
+        if (u.contains("dashscope-intl.aliyuncs.com")) return "bailian_intl";
+        if (u.contains("dashscope.aliyuncs.com")) return "bailian_cn";
+        if (u.contains("api.deepseek.com")) return "deepseek";
+        if (u.contains("api.openai.com")) return "openai";
+        return "custom";
+    }
+
+    public static List<Profile> loadProfiles(Context c) {
+        SharedPreferences p = prefs(c);
+        List<Profile> list = new ArrayList<>();
+        String raw = p.getString(KEY_PROFILES_JSON, "");
+        if (raw != null && !raw.trim().isEmpty()) {
+            try {
+                JSONArray arr = new JSONArray(raw);
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject o = arr.getJSONObject(i);
+                    String base = o.optString("baseUrl", "");
+                    String prov = o.optString("provider", "");
+                    if (prov.isEmpty()) prov = detectProviderByUrl(base);
+                    list.add(new Profile(
+                            prov,
+                            base,
+                            o.optString("model", ""),
+                            o.optString("apiKey", "")
+                    ));
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "Failed to parse llm_profiles_json: " + e.getMessage());
+            }
+        }
+        if (list.isEmpty()) {
+            // Migrate legacy single-model settings seamlessly.
+            String base = p.getString("llm_base_url", DEFAULT_BASE).trim();
+            String model = p.getString("llm_model", DEFAULT_MODEL).trim();
+            String key = p.getString("llm_api_key", "").trim();
+            list.add(new Profile(detectProviderByUrl(base), base, model, key));
+        }
+        return list;
+    }
+
+    public static void saveProfiles(Context c, List<Profile> profiles) {
+        JSONArray arr = new JSONArray();
+        for (Profile item : profiles) {
+            try {
+                JSONObject o = new JSONObject();
+                o.put("provider", item.provider);
+                o.put("baseUrl", item.baseUrl);
+                o.put("model", item.model);
+                o.put("apiKey", item.apiKey);
+                arr.put(o);
+            } catch (Exception ignored) {}
+        }
+        SharedPreferences.Editor editor = prefs(c).edit()
+                .putString(KEY_PROFILES_JSON, arr.toString());
+        if (!profiles.isEmpty()) {
+            Profile first = profiles.get(0);
+            editor.putString("llm_base_url", first.baseUrl)
+                    .putString("llm_model", first.model)
+                    .putString("llm_api_key", first.apiKey);
+        }
+        editor.apply();
+        COOLDOWN_UNTIL.clear();
+    }
+
+    public static boolean isEnabled(Context c) {
+        SharedPreferences p = prefs(c);
+        if (!p.getBoolean("llm_enabled", false)) return false;
+        for (Profile profile : loadProfiles(c)) {
+            if (profile.isReady()) return true;
+        }
+        return false;
+    }
+
+    public static String findGroqApiKey(Context c) {
+        for (Profile profile : loadProfiles(c)) {
+            if (("groq".equals(profile.provider)
+                    || profile.baseUrl.toLowerCase(Locale.ROOT).contains("api.groq.com"))
+                    && !profile.apiKey.isEmpty()) {
+                return profile.apiKey;
+            }
+        }
+        return "";
+    }
+
+    public static void addContext(String source, String translation) {
+        if (source == null || translation == null) return;
+        source = source.trim();
+        translation = translation.trim();
+        if (source.isEmpty() || translation.isEmpty()) return;
+        synchronized (CONTEXT) {
+            CONTEXT.addLast(new String[]{source, translation});
+            while (CONTEXT.size() > MAX_CONTEXT) CONTEXT.removeFirst();
+        }
+    }
+
+    public static void translateAsync(Context c, String text, String src, String dst, Callback cb) {
+        SharedPreferences p = prefs(c);
+        final List<Profile> profiles = loadProfiles(c);
+        final String glossary = p.getString("llm_glossary", DEFAULT_GLOSSARY).trim();
+        final String source = text;
+        final String langPair = (src == null ? "" : src) + "->" + (dst == null ? "" : dst);
+        synchronized (CONTEXT) {
+            if (!langPair.equals(lastLangPair)) {
+                CONTEXT.clear();
+                lastLangPair = langPair;
+            }
+        }
+
+        new Thread(() -> {
+            String result = null;
+            long now = System.currentTimeMillis();
+            for (int i = 0; i < profiles.size(); i++) {
+                Profile prof = profiles.get(i);
+                if (!prof.isReady()) continue;
+                Long until = COOLDOWN_UNTIL.get(prof.cooldownKey());
+                if (until != null && now < until) {
+                    Log.d(TAG, "Skip cooled-down profile #" + (i + 1) + " (" + prof.model + ")");
+                    continue;
+                }
+                long t0 = System.currentTimeMillis();
+                CallResult r = translateSync(prof.baseUrl, prof.model, prof.apiKey, glossary, source, src, dst, true);
+                long elapsed = System.currentTimeMillis() - t0;
+                if (r.text != null && !r.text.isEmpty()) {
+                    Log.i(TAG, "Profile #" + (i + 1) + " [" + prof.provider + "/" + prof.model + "] OK in " + elapsed + "ms");
+                    result = r.text;
+                    break;
+                }
+                Log.w(TAG, "Profile #" + (i + 1) + " [" + prof.provider + "/" + prof.model + "] failed HTTP="
+                        + r.httpCode + " (" + elapsed + "ms): " + r.error);
+                if (r.httpCode == 429 || r.httpCode == 402 || r.httpCode == 403) {
+                    COOLDOWN_UNTIL.put(prof.cooldownKey(), System.currentTimeMillis() + COOLDOWN_MS);
+                }
+            }
+            final String finalResult = result;
+            new Handler(Looper.getMainLooper()).post(() -> cb.onResult(finalResult));
+        }, "llm-translate").start();
+    }
+
+    public static void testProfileAsync(Profile profile, TestCallback cb) {
+        new Thread(() -> {
+            if (profile == null || !profile.isReady()) {
+                new Handler(Looper.getMainLooper()).post(() -> cb.onResult(false, 0, "请先填写 API Key 和模型"));
+                return;
+            }
+            long t0 = System.currentTimeMillis();
+            CallResult r = translateSync(profile.baseUrl, profile.model, profile.apiKey, "",
+                    "ขับรถมาถึงแล้วนะครับ", "th", "zh-CN", false);
+            long elapsed = System.currentTimeMillis() - t0;
+            new Handler(Looper.getMainLooper()).post(() -> {
+                if (r.text != null && !r.text.isEmpty()) {
+                    cb.onResult(true, elapsed, r.text);
+                } else {
+                    String err = r.httpCode > 0 ? ("HTTP " + r.httpCode + (r.error != null ? " " + r.error : "")) : r.error;
+                    cb.onResult(false, elapsed, err == null ? "请求失败" : err);
+                }
+            });
+        }, "llm-test").start();
+    }
+
+    public static void fetchModelsAsync(String baseUrl, String apiKey, FetchModelsCallback cb) {
+        new Thread(() -> {
+            if (baseUrl == null || baseUrl.trim().isEmpty() || apiKey == null || apiKey.trim().isEmpty()) {
+                new Handler(Looper.getMainLooper()).post(() ->
+                        cb.onResult(false, Collections.emptyList(), "请先填写接口地址和 API Key"));
+                return;
+            }
+            HttpURLConnection conn = null;
+            try {
+                String cleanBase = baseUrl.trim().replaceAll("/+$", "");
+                if (cleanBase.endsWith("/chat/completions")) {
+                    cleanBase = cleanBase.substring(0, cleanBase.length() - "/chat/completions".length());
+                }
+                URL url = new URL(cleanBase + "/models");
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(4500);
+                conn.setReadTimeout(6000);
+                conn.setRequestProperty("Authorization", "Bearer " + apiKey.trim());
+                conn.setRequestProperty("Accept", "application/json");
+
+                int code = conn.getResponseCode();
+                String raw = readStream(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream());
+                if (code != 200) {
+                    final String msg = "HTTP " + code;
+                    new Handler(Looper.getMainLooper()).post(() -> cb.onResult(false, Collections.emptyList(), msg));
+                    return;
+                }
+                JSONObject json = new JSONObject(raw);
+                JSONArray data = json.optJSONArray("data");
+                if (data == null) {
+                    new Handler(Looper.getMainLooper()).post(() -> cb.onResult(false, Collections.emptyList(), "返回格式不含模型列表"));
+                    return;
+                }
+                Set<String> filtered = new LinkedHashSet<>();
+                for (int i = 0; i < data.length(); i++) {
+                    JSONObject item = data.optJSONObject(i);
+                    if (item == null) continue;
+                    String id = item.optString("id", "").trim();
+                    if (id.startsWith("models/")) {
+                        id = id.substring("models/".length());
+                    }
+                    if (isSuitableChatModel(id)) {
+                        filtered.add(id);
+                    }
+                }
+                List<String> sorted = new ArrayList<>(filtered);
+                Collections.sort(sorted, (a, b) -> {
+                    int sa = modelPriorityScore(a);
+                    int sb = modelPriorityScore(b);
+                    if (sa != sb) return Integer.compare(sa, sb);
+                    return a.compareToIgnoreCase(b);
+                });
+                new Handler(Looper.getMainLooper()).post(() -> cb.onResult(true, sorted, null));
+            } catch (Exception e) {
+                final String msg = e.getMessage() == null ? "网络异常" : e.getMessage();
+                new Handler(Looper.getMainLooper()).post(() -> cb.onResult(false, Collections.emptyList(), msg));
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }, "llm-fetch-models").start();
+    }
+
+    private static boolean isSuitableChatModel(String id) {
+        if (id == null || id.isEmpty()) return false;
+        String lower = id.toLowerCase(Locale.ROOT);
+        String[] blocked = {
+                "tts", "whisper", "audio", "image", "vision", "embed", "embedding",
+                "guard", "safeguard", "moderation", "realtime", "live", "orpheus",
+                "dall-e", "sora", "veo", "imagen", "aqa", "bison", "gecko",
+                "transcribe", "speech", "rerank", "omni", "computer-use", "deep-research"
+        };
+        for (String b : blocked) {
+            if (lower.contains(b)) return false;
+        }
+        return true;
+    }
+
+    private static int modelPriorityScore(String id) {
+        String lower = id.toLowerCase(Locale.ROOT);
+        if (lower.contains("qwen") && (lower.contains("27b") || lower.contains("turbo") || lower.contains("flash"))) return 1;
+        if (lower.contains("flash-lite-latest") || lower.contains("flash-lite")) return 2;
+        if (lower.contains("nano") || lower.contains("mini") || lower.contains("instant")) return 3;
+        if (lower.contains("flash") || lower.contains("turbo") || lower.contains("20b")) return 4;
+        if (lower.contains("chat") || lower.contains("air") || lower.contains("qwen")) return 5;
+        return 10;
+    }
+
+    private static boolean isSimplifiedChinese(String dst) {
+        return dst == null || dst.isEmpty()
+                || "zh".equalsIgnoreCase(dst)
+                || "zh-CN".equalsIgnoreCase(dst)
+                || "zh-Hans".equalsIgnoreCase(dst);
+    }
+
+    private static String buildSystemPrompt(String src, String dst, String glossary) {
+        boolean isThaiSrc = src == null || src.isEmpty() || "th".equalsIgnoreCase(src);
+        if (isThaiSrc && isSimplifiedChinese(dst)) {
+            String p =
+                    "你是泰语直播字幕翻译。把主播说的泰语翻译成自然、口语化的简体中文。\n" +
+                    "要求：\n" +
+                    "- 不要逐字直译，按中文表达习惯组织句子；\n" +
+                    "- 保留数字、价格、货币、商品名、人名；\n" +
+                    "- 原文中的拉丁字母词（如 bank、copter）是英文人名/品牌/术语，必须原样保留，不要翻译成中文；\n" +
+                    "- 形如 bank哥、copter弟 的片段是“英文人名+中文称谓”，整块原样保留，不要改写，不要重复加哥/弟，也不要把英文名翻成中文；\n" +
+                    "- 英文名的大小写按原文保留（原文 bank 就不要写成 Bank）；\n" +
+                    "- 泰语 ทุ่ม 表示晚上整点（สองทุ่ม=20:00、สามทุ่ม=21:00），不要译成“第二集/第三集”；\n" +
+                    "- 结合上下文，补全省略的主语；\n" +
+                    "- 输入来自泰语离线语音识别（ASR），偶有同音错字、漏字或断句残缺，请结合直播语境自动纠正后再译成自然口语中文；\n" +
+                    "- 只输出译文，不要解释，不要加引号。";
+            if (glossary != null && !glossary.isEmpty()) {
+                p += "\n术语表：" + glossary;
+            }
+            return p;
+        }
+
+        String srcName = (LANGUAGE.SRC_COUNTRY != null && !LANGUAGE.SRC_COUNTRY.isEmpty())
+                ? LANGUAGE.SRC_COUNTRY : (src == null || src.isEmpty() ? "the source language" : src);
+        String dstName = (LANGUAGE.DST_COUNTRY != null && !LANGUAGE.DST_COUNTRY.isEmpty())
+                ? LANGUAGE.DST_COUNTRY : (dst == null || dst.isEmpty() ? "English" : dst);
+
+        String p =
+                "You are a live-stream subtitle translator. Translate spoken " + srcName
+                + " into natural, colloquial " + dstName + ".\n"
+                + "Rules:\n"
+                + "- Sound natural and conversational, not stiff word-for-word translation.\n"
+                + "- Keep numbers, prices, currencies, brand names, and people's names accurate (e.g., Thai พี่/น้อง before a name can be rendered naturally such as P'Bank or Bank).\n"
+                + "- The input comes from live speech recognition (ASR) and may contain minor homophone typos or missing words; infer the intended meaning from context.\n"
+                + "- Output ONLY the translated subtitle text with no explanation or quotes.";
+        if (glossary != null && !glossary.isEmpty()) {
+            p += "\nGlossary reference: " + glossary;
+        }
+        return p;
+    }
+
+    private static CallResult translateSync(String base, String model, String key,
+                                            String glossary, String text, String src, String dst, boolean includeContext) {
+        HttpURLConnection conn = null;
+        try {
+            JSONArray messages = new JSONArray();
+
+            String systemPrompt = buildSystemPrompt(src, dst, glossary);
+            JSONObject sys = new JSONObject();
+            sys.put("role", "system");
+            sys.put("content", systemPrompt);
+            messages.put(sys);
+
+            if (includeContext) {
+                synchronized (CONTEXT) {
+                    for (String[] pair : CONTEXT) {
+                        JSONObject u = new JSONObject();
+                        u.put("role", "user");
+                        u.put("content", pair[0]);
+                        messages.put(u);
+                        JSONObject a = new JSONObject();
+                        a.put("role", "assistant");
+                        a.put("content", pair[1]);
+                        messages.put(a);
+                    }
+                }
+            }
+
+            JSONObject user = new JSONObject();
+            user.put("role", "user");
+            user.put("content", text);
+            messages.put(user);
+
+            JSONObject body = new JSONObject();
+            body.put("model", model);
+            body.put("messages", messages);
+            body.put("temperature", 0.2);
+            body.put("max_tokens", 200);
+
+            String urlStr = base.endsWith("/chat/completions")
+                    ? base
+                    : base.replaceAll("/+$", "") + "/chat/completions";
+
+            conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(3500);
+            conn.setReadTimeout(6500);
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Authorization", "Bearer " + key);
+            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+
+            byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(payload);
+            }
+
+            int code = conn.getResponseCode();
+            String raw = readStream(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream());
+            if (code != 200) {
+                return new CallResult(null, code, extractErrorHint(code, raw));
+            }
+            JSONObject json = new JSONObject(raw);
+            JSONArray choices = json.optJSONArray("choices");
+            if (choices == null || choices.length() == 0) {
+                return new CallResult(null, code, "空回复");
+            }
+            String content = choices.getJSONObject(0).getJSONObject("message").optString("content", "").trim();
+            // Strip any accidental <think>...</think> blocks from reasoning models.
+            content = content.replaceAll("(?s)<think>.*?</think>", "").trim();
+            if (content.startsWith("\"") && content.endsWith("\"") && content.length() > 1) {
+                content = content.substring(1, content.length() - 1).trim();
+            }
+            if (content.isEmpty()) {
+                return new CallResult(null, code, "译文为空");
+            }
+            return new CallResult(content, code, null);
+        } catch (Exception e) {
+            return new CallResult(null, -1, e.getClass().getSimpleName() + ": " + e.getMessage());
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private static String extractErrorHint(int code, String raw) {
+        if (code == 429) return "请求限流";
+        if (code == 401) return "Key 无效";
+        if (code == 403) return "无权限/额度不足";
+        if (code == 404) return "模型不存在";
+        if (raw != null && raw.length() > 80) return raw.substring(0, 80);
+        return raw == null ? "" : raw;
+    }
+
+    private static String readStream(InputStream is) {
+        if (is == null) return "";
+        try (BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = br.readLine()) != null) {
+                sb.append(line);
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+}
