@@ -40,11 +40,13 @@ public final class LLMTranslate {
     public static final String DEFAULT_MODEL = "qwen/qwen3.8-27b";
     public static final String DEFAULT_GLOSSARY = "";
 
-    private static final int MAX_CONTEXT = 6;
+    private static final int MAX_CONTEXT = 2;
     private static final long COOLDOWN_MS = 30_000L;
-    private static final Deque<String[]> CONTEXT = new ArrayDeque<>();
+    private static final Deque<String> RECENT_SOURCES = new ArrayDeque<>();
     private static String lastLangPair = "";
     private static final Map<String, Long> COOLDOWN_UNTIL = new ConcurrentHashMap<>();
+    private static final java.util.concurrent.ExecutorService TRANSLATE_POOL =
+            java.util.concurrent.Executors.newFixedThreadPool(3);
 
     public static final class ProviderPreset {
         public final String id;
@@ -241,30 +243,30 @@ public final class LLMTranslate {
     }
 
     public static void addContext(String source, String translation) {
-        if (source == null || translation == null) return;
-        source = source.trim();
-        translation = translation.trim();
-        if (source.isEmpty() || translation.isEmpty()) return;
-        synchronized (CONTEXT) {
-            CONTEXT.addLast(new String[]{source, translation});
-            while (CONTEXT.size() > MAX_CONTEXT) CONTEXT.removeFirst();
-        }
+        // Context is now snapshotted strictly from raw ASR sources at dispatch time
+        // to prevent wrong translations from polluting subsequent sentences.
     }
 
     public static void translateAsync(Context c, String text, String src, String dst, Callback cb) {
         SharedPreferences p = prefs(c);
         final List<Profile> profiles = loadProfiles(c);
         final String glossary = p.getString("llm_glossary", DEFAULT_GLOSSARY).trim();
-        final String source = text;
+        final String source = text == null ? "" : text.trim();
         final String langPair = (src == null ? "" : src) + "->" + (dst == null ? "" : dst);
-        synchronized (CONTEXT) {
+        final List<String> contextSnapshot;
+        synchronized (RECENT_SOURCES) {
             if (!langPair.equals(lastLangPair)) {
-                CONTEXT.clear();
+                RECENT_SOURCES.clear();
                 lastLangPair = langPair;
+            }
+            contextSnapshot = new ArrayList<>(RECENT_SOURCES);
+            if (!source.isEmpty()) {
+                RECENT_SOURCES.addLast(source);
+                while (RECENT_SOURCES.size() > MAX_CONTEXT) RECENT_SOURCES.removeFirst();
             }
         }
 
-        new Thread(() -> {
+        TRANSLATE_POOL.execute(() -> {
             String result = null;
             long now = System.currentTimeMillis();
             for (int i = 0; i < profiles.size(); i++) {
@@ -276,7 +278,7 @@ public final class LLMTranslate {
                     continue;
                 }
                 long t0 = System.currentTimeMillis();
-                CallResult r = translateSync(prof.baseUrl, prof.model, prof.apiKey, glossary, source, src, dst, true);
+                CallResult r = translateSync(prof.baseUrl, prof.model, prof.apiKey, glossary, source, src, dst, contextSnapshot);
                 long elapsed = System.currentTimeMillis() - t0;
                 if (r.text != null && !r.text.isEmpty()) {
                     Log.i(TAG, "Profile #" + (i + 1) + " [" + prof.provider + "/" + prof.model + "] OK in " + elapsed + "ms");
@@ -291,7 +293,7 @@ public final class LLMTranslate {
             }
             final String finalResult = result;
             new Handler(Looper.getMainLooper()).post(() -> cb.onResult(finalResult));
-        }, "llm-translate").start();
+        });
     }
 
     public static void testProfileAsync(Profile profile, TestCallback cb) {
@@ -302,7 +304,7 @@ public final class LLMTranslate {
             }
             long t0 = System.currentTimeMillis();
             CallResult r = translateSync(profile.baseUrl, profile.model, profile.apiKey, "",
-                    "I just got here, let's get started.", "en", "zh-CN", false);
+                    "I just got here, let's get started.", "en", "zh-CN", Collections.emptyList());
             long elapsed = System.currentTimeMillis() - t0;
             new Handler(Looper.getMainLooper()).post(() -> {
                 if (r.text != null && !r.text.isEmpty()) {
@@ -417,10 +419,10 @@ public final class LLMTranslate {
             String p =
                     "你是实时视频与直播字幕翻译。把主播或视频中说的" + srcHint + "翻译成自然、口语化的简体中文。\n" +
                     "要求：\n" +
-                    "- 不要逐字直译，按中文自然口语习惯组织句子；\n" +
+                    "- 只翻译【当前句】，绝对不要把【上文参考】的内容混进译文，不要续写或编造剧情；\n" +
+                    "- 按中文自然口语习惯组织句子，不确定时宁可简洁直白；\n" +
                     "- 保留数字、价格、货币、品牌、专有名词与英文人名；\n" +
-                    "- 结合上下文，补全省略的主语；\n" +
-                    "- 输入来自实时语音识别（ASR），偶有同音错字、漏字或断句残缺，请结合语境自动纠正后再翻译；\n" +
+                    "- 输入来自语音识别（ASR），若遇明显同音错字可结合上文微调，但不要过度脑补；\n" +
                     "- 只输出译文，不要解释，不要加引号。";
             if (glossary != null && !glossary.isEmpty()) {
                 p += "\n术语表：" + glossary;
@@ -434,12 +436,11 @@ public final class LLMTranslate {
                 ? LANGUAGE.DST_COUNTRY : (dst == null || dst.isEmpty() ? "English" : dst);
 
         String p =
-                "You are a live-stream and video subtitle translator. Translate spoken " + srcName
+                "You are a live-stream and video subtitle translator. Translate ONLY the current sentence from spoken " + srcName
                 + " into natural, colloquial " + dstName + ".\n"
                 + "Rules:\n"
-                + "- Sound natural and conversational, not stiff word-for-word translation.\n"
+                + "- Translate ONLY the [Current] line; never repeat or mix [Context] into the output, and never invent content.\n"
                 + "- Keep numbers, prices, currencies, brand names, and people's names accurate.\n"
-                + "- The input comes from live speech recognition (ASR) and may contain minor homophone typos or missing words; infer the intended meaning from context.\n"
                 + "- Output ONLY the translated subtitle text with no explanation or quotes.";
         if (glossary != null && !glossary.isEmpty()) {
             p += "\nGlossary reference: " + glossary;
@@ -448,7 +449,7 @@ public final class LLMTranslate {
     }
 
     private static CallResult translateSync(String base, String model, String key,
-                                            String glossary, String text, String src, String dst, boolean includeContext) {
+                                            String glossary, String text, String src, String dst, List<String> contextLines) {
         HttpURLConnection conn = null;
         try {
             JSONArray messages = new JSONArray();
@@ -459,30 +460,36 @@ public final class LLMTranslate {
             sys.put("content", systemPrompt);
             messages.put(sys);
 
-            if (includeContext) {
-                synchronized (CONTEXT) {
-                    for (String[] pair : CONTEXT) {
-                        JSONObject u = new JSONObject();
-                        u.put("role", "user");
-                        u.put("content", pair[0]);
-                        messages.put(u);
-                        JSONObject a = new JSONObject();
-                        a.put("role", "assistant");
-                        a.put("content", pair[1]);
-                        messages.put(a);
+            String userContent;
+            if (contextLines != null && !contextLines.isEmpty()) {
+                StringBuilder sb = new StringBuilder();
+                if (isSimplifiedChinese(dst)) {
+                    sb.append("【上文参考（仅理解语境，不要翻译）】\n");
+                    for (String line : contextLines) {
+                        sb.append(line).append('\n');
                     }
+                    sb.append("【当前句（只翻译这句）】\n").append(text);
+                } else {
+                    sb.append("[Context (for reference only, do NOT translate)]\n");
+                    for (String line : contextLines) {
+                        sb.append(line).append('\n');
+                    }
+                    sb.append("[Current (translate ONLY this line)]\n").append(text);
                 }
+                userContent = sb.toString();
+            } else {
+                userContent = text;
             }
 
             JSONObject user = new JSONObject();
             user.put("role", "user");
-            user.put("content", text);
+            user.put("content", userContent);
             messages.put(user);
 
             JSONObject body = new JSONObject();
             body.put("model", model);
             body.put("messages", messages);
-            body.put("temperature", 0.2);
+            body.put("temperature", 0.1);
             body.put("max_tokens", 200);
 
             String urlStr = base.endsWith("/chat/completions")
