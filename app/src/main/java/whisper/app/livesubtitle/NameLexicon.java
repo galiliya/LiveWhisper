@@ -174,6 +174,12 @@ public final class NameLexicon {
                 add(byPattern, prefixPattern("น้อง", variant), right + (male ? "弟" : "妹"), variant.length() + 4);
                 add(byPattern, prefixPattern("คุณ", variant), right, variant.length() + 3);
             }
+            // Also match Latin / mixed-script forms from Whisper (e.g., P'Bank, P Bank, pbank, พี่ Bank)
+            String qRight = Pattern.quote(right);
+            addCaseInsensitive(byPattern, "(?:พี่\\s*|(?<![A-Za-z])p['’\\s]*)" + qRight + "(?![A-Za-z])",
+                    right + (male ? "哥" : "姐"), right.length() + 4);
+            addCaseInsensitive(byPattern, "(?:น้อง\\s*|(?<![A-Za-z])n['’\\s]+)" + qRight + "(?![A-Za-z])",
+                    right + (male ? "弟" : "妹"), right.length() + 4);
             addDisplay(displays, right);
         }
 
@@ -225,6 +231,10 @@ public final class NameLexicon {
 
     private static void add(Map<String, Rule> map, String pattern, String replacement, int priority) {
         map.put(pattern, new Rule(Pattern.compile(pattern), replacement, priority));
+    }
+
+    private static void addCaseInsensitive(Map<String, Rule> map, String pattern, String replacement, int priority) {
+        map.put(pattern, new Rule(Pattern.compile(pattern, Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE), replacement, priority));
     }
 
     private static String prefixPattern(String prefix, String variant) {
