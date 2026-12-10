@@ -18,3 +18,7 @@ keystore.properties
 # Temporary test screenshots
 shot_*.png
 crop_*.png
+
+# Local archived models & release APKs
+_models_cache/
+_releases/
