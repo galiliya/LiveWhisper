@@ -143,33 +143,58 @@ public class GlobalOverlay {
         return new int[]{state.layoutParams.x, state.layoutParams.y, state.layoutParams.width, state.layoutParams.height};
     }
 
+    private int dimension(String name) {
+        int id = mContext.getResources().getIdentifier(name, "dimen", "android");
+        return id != 0 ? mContext.getResources().getDimensionPixelSize(id) : 0;
+    }
+
     private void clampBounds(View view, OverlayState state, int width, int height, int x, int y) {
-        // LayoutParams offsets are relative to the system-inset frame, not the physical display.
-        int safeW;
-        int safeH;
+        int screenW;
+        int screenH;
+        int insetLeft = 0;
+        int insetTop = 0;
+        int insetRight = 0;
+        int insetBottom = 0;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             android.view.WindowMetrics metrics = mWindowManager.getMaximumWindowMetrics();
             Rect bounds = metrics.getBounds();
             Insets insets = metrics.getWindowInsets().getInsetsIgnoringVisibility(
                     WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-            safeW = bounds.width() - insets.left - insets.right;
-            safeH = bounds.height() - insets.top - insets.bottom;
+            screenW = bounds.width();
+            screenH = bounds.height();
+            insetLeft = insets.left;
+            insetTop = insets.top;
+            insetRight = insets.right;
+            insetBottom = insets.bottom;
         } else {
             android.util.DisplayMetrics dm = new android.util.DisplayMetrics();
-            mWindowManager.getDefaultDisplay().getMetrics(dm);
-            safeW = dm.widthPixels;
-            // API 29 app metrics may still include the status bar.
-            int status = mContext.getResources().getIdentifier("status_bar_height", "dimen", "android");
-            safeH = dm.heightPixels - (status != 0 ? mContext.getResources().getDimensionPixelSize(status) : 0);
+            mWindowManager.getDefaultDisplay().getRealMetrics(dm);
+            screenW = dm.widthPixels;
+            screenH = dm.heightPixels;
         }
-        if (width > 0) state.layoutParams.width = OverlayGeometry.fitSize(width, safeW);
-        if (height > 0) state.layoutParams.height = OverlayGeometry.fitSize(height, safeH);
-        state.layoutParams.x = OverlayGeometry.fitOffset(x,
-                width > 0 ? state.layoutParams.width : view.getWidth(), safeW);
-        state.layoutParams.y = OverlayGeometry.fitOffset(y,
-                height > 0 ? state.layoutParams.height : view.getHeight(), safeH);
-    }
 
+        // Some OEMs (including MIUI) report zero insets for TYPE_APPLICATION_OVERLAY.
+        // Add resource-based system bar dimensions so the actual window never enters them.
+        insetTop = Math.max(insetTop, dimension("status_bar_height"));
+        if (screenW > screenH) {
+            int navWidth = dimension("navigation_bar_width");
+            insetLeft = Math.max(insetLeft, navWidth);
+            insetRight = Math.max(insetRight, navWidth);
+            insetBottom = Math.max(insetBottom, dimension("navigation_bar_height_landscape"));
+        } else {
+            insetBottom = Math.max(insetBottom, dimension("navigation_bar_height"));
+        }
+        int safeW = Math.max(1, screenW - insetLeft - insetRight);
+        int safeH = Math.max(1, screenH - insetTop - insetBottom);
+        int fittedW = width > 0 ? OverlayGeometry.fitSize(width, safeW)
+                : Math.min(view.getWidth(), safeW);
+        int fittedH = height > 0 ? OverlayGeometry.fitSize(height, safeH)
+                : Math.min(view.getHeight(), safeH);
+        if (width > 0) state.layoutParams.width = fittedW;
+        if (height > 0) state.layoutParams.height = fittedH;
+        state.layoutParams.x = OverlayGeometry.fitOffset(x - insetLeft, fittedW, 0, safeW) + insetLeft;
+        state.layoutParams.y = OverlayGeometry.fitOffset(y - insetTop, fittedH, 0, safeH) + insetTop;
+    }
     private void add_overlay_close_handle(final View overlayView) {
         if (!(overlayView instanceof FrameLayout)) {
             return;
