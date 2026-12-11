@@ -160,12 +160,14 @@ public class GlobalOverlay {
             Rect bounds = metrics.getBounds();
             Insets insets = metrics.getWindowInsets().getInsetsIgnoringVisibility(
                     WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            Insets gestures = metrics.getWindowInsets().getInsets(
+                    WindowInsets.Type.mandatorySystemGestures());
             screenW = bounds.width();
             screenH = bounds.height();
-            insetLeft = insets.left;
-            insetTop = insets.top;
-            insetRight = insets.right;
-            insetBottom = insets.bottom;
+            insetLeft = Math.max(insets.left, gestures.left);
+            insetTop = Math.max(insets.top, gestures.top);
+            insetRight = Math.max(insets.right, gestures.right);
+            insetBottom = Math.max(insets.bottom, gestures.bottom);
         } else {
             android.util.DisplayMetrics dm = new android.util.DisplayMetrics();
             mWindowManager.getDefaultDisplay().getRealMetrics(dm);
@@ -184,6 +186,8 @@ public class GlobalOverlay {
         } else {
             insetBottom = Math.max(insetBottom, dimension("navigation_bar_height"));
         }
+        // Gesture navigation may have no navigation-bar inset (e.g. hidden indicator on MIUI).
+        insetBottom = Math.max(insetBottom, dpToPx(28));
         int safeW = Math.max(1, screenW - insetLeft - insetRight);
         int safeH = Math.max(1, screenH - insetTop - insetBottom);
         int fittedW = width > 0 ? OverlayGeometry.fitSize(width, safeW)
@@ -477,8 +481,10 @@ public class GlobalOverlay {
         // which put the mic button in the middle of the screen.
         params.gravity = Gravity.TOP | Gravity.LEFT;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            params.setFitInsetsTypes(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-            params.setFitInsetsIgnoringVisibility(true);
+            // clampBounds computes absolute screen coordinates and includes the cutout.
+            params.setFitInsetsTypes(0);
+            params.layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
         }
 
         return params;
