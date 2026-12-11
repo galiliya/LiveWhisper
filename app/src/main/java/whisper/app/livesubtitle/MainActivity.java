@@ -133,6 +133,7 @@ public class MainActivity extends AppCompatActivity {
         spinner_dst_languages = findViewById(R.id.spinner_dst_languages);
         button_toggle_overlay = findViewById(R.id.button_toggle_overlay);
         Button button_translation_settings = findViewById(R.id.button_translation_settings);
+        findViewById(R.id.button_subtitle_history).setOnClickListener(v -> showSubtitleExport());
         button_translation_settings.setOnClickListener(v -> showTranslationSettingsDialog());
         textview_src = findViewById(R.id.textview_src);
         textview_dst = findViewById(R.id.textview_dst);
@@ -834,6 +835,67 @@ public class MainActivity extends AppCompatActivity {
             button_toggle_overlay.setBackgroundResource(
                     overlaying ? R.drawable.bg_primary_button_stop : R.drawable.bg_primary_button);
         }
+    }
+
+    private void showSubtitleExport() {
+        String text = create_overlay_translation_text.exportSubtitleHistory();
+        if (text.isEmpty()) {
+            android.widget.Toast.makeText(this, R.string.subtitle_empty, android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
+        new androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle(R.string.subtitle_export)
+                .setItems(new CharSequence[]{getText(R.string.subtitle_save), getText(R.string.subtitle_copy)},
+                        (dialog, which) -> {
+                            if (which == 0) saveSubtitleText(text);
+                            else {
+                                android.content.ClipboardManager clipboard =
+                                        getSystemService(android.content.ClipboardManager.class);
+                                clipboard.setPrimaryClip(android.content.ClipData.newPlainText(
+                                        getText(R.string.subtitle_export), text));
+                                if (android.os.Build.VERSION.SDK_INT < 33) {
+                                    android.widget.Toast.makeText(this, R.string.subtitle_copied,
+                                            android.widget.Toast.LENGTH_SHORT).show();
+                                }
+                            }
+                        })
+                .show();
+    }
+
+    private void saveSubtitleText(String text) {
+        String name = "Subtitles-" + new java.text.SimpleDateFormat("yyyyMMdd-HHmmss-SSS",
+                java.util.Locale.ROOT).format(new java.util.Date()) + ".txt";
+        new Thread(() -> {
+            android.content.ContentResolver resolver = getContentResolver();
+            android.net.Uri output = null;
+            boolean saved = false;
+            try {
+                android.content.ContentValues values = new android.content.ContentValues();
+                values.put(android.provider.MediaStore.Downloads.DISPLAY_NAME, name);
+                values.put(android.provider.MediaStore.Downloads.MIME_TYPE, "text/plain");
+                values.put(android.provider.MediaStore.Downloads.RELATIVE_PATH,
+                        android.os.Environment.DIRECTORY_DOWNLOADS);
+                values.put(android.provider.MediaStore.Downloads.IS_PENDING, 1);
+                output = resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                if (output == null) throw new java.io.IOException("No download URI");
+                try (java.io.OutputStream stream = resolver.openOutputStream(output)) {
+                    if (stream == null) throw new java.io.IOException("No download stream");
+                    stream.write(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                }
+                values.clear();
+                values.put(android.provider.MediaStore.Downloads.IS_PENDING, 0);
+                saved = resolver.update(output, values, null, null) > 0;
+            } catch (java.io.IOException | RuntimeException ignored) {
+                // Do not log subtitle data or exported content.
+            } finally {
+                if (!saved && output != null) {
+                    try { resolver.delete(output, null, null); } catch (RuntimeException ignored) {}
+                }
+            }
+            int message = saved ? R.string.subtitle_saved : R.string.subtitle_save_failed;
+            runOnUiThread(() -> android.widget.Toast.makeText(this, getString(message, name),
+                    android.widget.Toast.LENGTH_LONG).show());
+        }, "subtitle-export").start();
     }
 
     @Override

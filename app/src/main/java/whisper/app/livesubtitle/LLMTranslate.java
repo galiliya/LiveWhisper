@@ -36,7 +36,7 @@ public final class LLMTranslate {
     private static final String TAG = "LLMTranslate";
     public static final String PREFS = "whisper_settings";
     public static final String KEY_PROFILES_JSON = "llm_profiles_json";
-    public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4";
+public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4";
     public static final String DEFAULT_MODEL = "glm-4-flash";
     public static final String DEFAULT_GLOSSARY =
             "โปรโมชั่น=促销/优惠; ส่งฟรี=包邮; กดตะกร้า=点击购物车; ราคา=价格; บาท=泰铢; ลด=减价/打折; " +
@@ -67,8 +67,8 @@ public final class LLMTranslate {
     }
 
     public static final List<ProviderPreset> PRESETS = Collections.unmodifiableList(Arrays.asList(
-            new ProviderPreset("groq", "Groq", "https://api.groq.com/openai/v1", "qwen/qwen3.8-27b",
-                    "qwen/qwen3.8-27b", "openai/gpt-oss-20b", "openai/gpt-oss-120b"),
+            new ProviderPreset("groq", "Groq", "https://api.groq.com/openai/v1", "llama-3.1-8b-instant",
+                    "llama-3.1-8b-instant"),
             new ProviderPreset("gemini", "Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-flash-lite-latest",
                     "gemini-flash-lite-latest", "gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-flash-latest"),
             new ProviderPreset("zhipu", "智谱 GLM", "https://open.bigmodel.cn/api/paas/v4", "glm-4-flash",
@@ -81,6 +81,10 @@ public final class LLMTranslate {
                     "deepseek-chat"),
             new ProviderPreset("openai", "OpenAI", "https://api.openai.com/v1", "gpt-4.1-nano",
                     "gpt-4.1-nano", "gpt-4o-mini", "gpt-4.1-mini"),
+            new ProviderPreset("nvidia", "NVIDIA NIM", "https://integrate.api.nvidia.com/v1",
+                    "nvidia/nemotron-3.5-bolt-e4b", "nvidia/nemotron-3.5-bolt-e4b"),
+            new ProviderPreset("github", "GitHub Models", "https://models.github.ai/inference",
+                    "openai/gpt-4o-mini", "openai/gpt-4o-mini", "openai/gpt-4.1-mini"),
             new ProviderPreset("custom", "自定义 (OpenAI 兼容)", "", "")
     ));
 
@@ -163,6 +167,8 @@ public final class LLMTranslate {
         if (u.contains("dashscope-intl.aliyuncs.com")) return "bailian_intl";
         if (u.contains("dashscope.aliyuncs.com")) return "bailian_cn";
         if (u.contains("api.deepseek.com")) return "deepseek";
+        if (u.contains("integrate.api.nvidia.com")) return "nvidia";
+        if (u.contains("models.github.ai")) return "github";
         if (u.contains("api.openai.com")) return "openai";
         return "custom";
     }
@@ -332,7 +338,8 @@ public final class LLMTranslate {
                 if (cleanBase.endsWith("/chat/completions")) {
                     cleanBase = cleanBase.substring(0, cleanBase.length() - "/chat/completions".length());
                 }
-                URL url = new URL(cleanBase + "/models");
+                boolean github = "https://models.github.ai/inference".equalsIgnoreCase(cleanBase);
+                URL url = new URL(github ? "https://models.github.ai/catalog/models" : cleanBase + "/models");
                 conn = (HttpURLConnection) url.openConnection();
                 conn.setRequestMethod("GET");
                 conn.setConnectTimeout(4500);
@@ -347,8 +354,7 @@ public final class LLMTranslate {
                     new Handler(Looper.getMainLooper()).post(() -> cb.onResult(false, Collections.emptyList(), msg));
                     return;
                 }
-                JSONObject json = new JSONObject(raw);
-                JSONArray data = json.optJSONArray("data");
+                JSONArray data = github ? new JSONArray(raw) : new JSONObject(raw).optJSONArray("data");
                 if (data == null) {
                     new Handler(Looper.getMainLooper()).post(() -> cb.onResult(false, Collections.emptyList(), "返回格式不含模型列表"));
                     return;

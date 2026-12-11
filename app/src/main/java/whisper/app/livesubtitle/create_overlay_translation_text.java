@@ -52,6 +52,7 @@ public class create_overlay_translation_text extends Service {
     private static View overlay_resize_handle;
     @SuppressLint("StaticFieldLeak")
     private static View unlock_pill_view;
+    private boolean collapsed;
     private static boolean isLocked = false;
 
     // Legacy fields kept for compile compatibility.
@@ -66,6 +67,7 @@ public class create_overlay_translation_text extends Service {
 
     private static boolean bilingual = true;
     private static boolean autoFollow = true;
+    private static final SubtitleHistory HISTORY = new SubtitleHistory();
     private static final int MAX_ITEMS = 60;
     public static final String KEY_FONT_SIZE = "overlay_font_size"; // 0=小, 1=标准, 2=大
     private static final java.util.concurrent.atomic.AtomicLong NEXT_SUBTITLE_ID = new java.util.concurrent.atomic.AtomicLong(1L);
@@ -90,6 +92,10 @@ public class create_overlay_translation_text extends Service {
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         if (mGlobalOverlay_overlay_translation_text != null && overlay_subtitle_container != null) {
+            if (collapsed) {
+                layoutCollapsedWindow();
+                return;
+            }
             int[] bounds = computeOverlayBounds();
             mGlobalOverlay_overlay_translation_text.updateOverlayBounds(
                     overlay_subtitle_container,
@@ -98,6 +104,7 @@ public class create_overlay_translation_text extends Service {
                     bounds[2],
                     bounds[3]
             );
+            if (isLocked) showUnlockPill();
         }
     }
 
@@ -223,6 +230,10 @@ public class create_overlay_translation_text extends Service {
         overlay_top_bar = overlay_subtitle_container.findViewById(R.id.overlay_top_bar);
         overlay_resize_handle = overlay_subtitle_container.findViewById(R.id.overlay_resize_handle);
         View lockBtn = overlay_subtitle_container.findViewById(R.id.btn_overlay_lock);
+        overlay_subtitle_container.findViewById(R.id.btn_overlay_collapse)
+                .setOnClickListener(v -> setCollapsed(true));
+        overlay_subtitle_container.findViewById(R.id.btn_overlay_expand)
+                .setOnClickListener(v -> setCollapsed(false));
         View closeBtn = overlay_subtitle_container.findViewById(R.id.btn_overlay_close);
 
         overlay_bilingual_toggle.setText(bilingual ? R.string.overlay_mode_bilingual : R.string.overlay_mode_zh_only);
@@ -299,11 +310,33 @@ public class create_overlay_translation_text extends Service {
 
         mGlobalOverlay_overlay_translation_text.setOnBoundsChangedListener(
                 overlay_subtitle_container,
-                (v, x, y, w, h) -> saveOverlayBounds(x, y, w, h)
+                (v, x, y, w, h) -> { if (!collapsed) saveOverlayBounds(x, y, w, h); }
         );
 
         overlay_subtitle_container.setVisibility(View.VISIBLE);
         refreshPauseStateInternal();
+    }
+
+    private void setCollapsed(boolean value) {
+        collapsed = value;
+        overlay_subtitle_container.findViewById(R.id.overlay_panel).setVisibility(value ? View.GONE : View.VISIBLE);
+        overlay_subtitle_container.findViewById(R.id.overlay_resize_handle).setVisibility(value ? View.GONE : View.VISIBLE);
+        overlay_subtitle_container.findViewById(R.id.btn_overlay_expand).setVisibility(value ? View.VISIBLE : View.GONE);
+        if (value) {
+            overlay_scroll_bottom.setVisibility(View.GONE);
+            layoutCollapsedWindow();
+        } else {
+            int[] bounds = computeOverlayBounds();
+            mGlobalOverlay_overlay_translation_text.updateOverlayBounds(overlay_subtitle_container,
+                    bounds[0], bounds[1], bounds[2], bounds[3]);
+            scrollOrShowPill();
+        }
+    }
+
+    private void layoutCollapsedWindow() {
+        int[] bounds = computeOverlayBounds();
+        mGlobalOverlay_overlay_translation_text.updateOverlayBounds(overlay_subtitle_container,
+                dp(48), dp(48), Integer.MAX_VALUE, bounds[3]);
     }
 
     private void togglePauseResume() {
@@ -478,6 +511,7 @@ public class create_overlay_translation_text extends Service {
         final long id = NEXT_SUBTITLE_ID.getAndIncrement();
         final String src = source == null ? "" : source;
         new Handler(Looper.getMainLooper()).post(() -> {
+            HISTORY.add(id, src);
             ensureWindow();
             if (overlay_subtitle_list == null || overlay_subtitle_container == null) return;
             if (overlay_placeholder != null && overlay_placeholder.getVisibility() != View.GONE) {
@@ -511,6 +545,7 @@ public class create_overlay_translation_text extends Service {
         if (translation == null || translation.isEmpty()) return;
         final String src = source == null ? "" : source;
         new Handler(Looper.getMainLooper()).post(() -> {
+            if (!HISTORY.translate(id, translation)) return;
             if (overlay_subtitle_list == null || overlay_subtitle_container == null) return;
             Context context = overlay_subtitle_list.getContext();
             int count = overlay_subtitle_list.getChildCount();
@@ -529,8 +564,6 @@ public class create_overlay_translation_text extends Service {
                     return;
                 }
             }
-            // Fallback if pending item was trimmed or cleared before translation returned
-            appendSubtitle(src, translation);
         });
     }
 
@@ -584,6 +617,7 @@ public class create_overlay_translation_text extends Service {
     }
 
     private static void scrollOrShowPill() {
+        if (instance != null && instance.collapsed) return;
         if (autoFollow && overlay_subtitle_scroll != null) {
             overlay_subtitle_scroll.post(() -> overlay_subtitle_scroll.fullScroll(View.FOCUS_DOWN));
         } else if (overlay_scroll_bottom != null) {
@@ -591,37 +625,13 @@ public class create_overlay_translation_text extends Service {
         }
     }
 
-    public static void appendSubtitle(String source, String translation) {
-        if (translation == null || translation.isEmpty()) return;
-        final String src = source == null ? "" : source;
-        new Handler(Looper.getMainLooper()).post(() -> {
-            ensureWindow();
-            if (overlay_subtitle_list == null || overlay_subtitle_container == null) return;
-            if (overlay_placeholder != null && overlay_placeholder.getVisibility() != View.GONE) {
-                overlay_placeholder.setVisibility(View.GONE);
-            }
-            Context context = overlay_subtitle_list.getContext();
-            float[] sz = fontSizes(context);
-            downgradeExistingItems(context, sz);
-
-            View item = LayoutInflater.from(context).inflate(R.layout.item_overlay_subtitle, overlay_subtitle_list, false);
-            TextView srcView = item.findViewById(R.id.text_subtitle_src);
-            TextView dstView = item.findViewById(R.id.text_subtitle_dst);
-            srcView.setText(src);
-            srcView.setTextSize(TypedValue.COMPLEX_UNIT_SP, sz[2]);
-            srcView.setVisibility(bilingual && !src.isEmpty() ? View.VISIBLE : View.GONE);
-            dstView.setText(translation);
-            dstView.setTextSize(TypedValue.COMPLEX_UNIT_SP, sz[0]);
-
-            overlay_subtitle_list.addView(item);
-            trimSubtitleList();
-            overlay_subtitle_container.setVisibility(View.VISIBLE);
-            scrollOrShowPill();
-        });
+    static String exportSubtitleHistory() {
+        return HISTORY.toText();
     }
 
     public static void clearSubtitles() {
         new Handler(Looper.getMainLooper()).post(() -> {
+            HISTORY.clear();
             if (overlay_subtitle_list != null) {
                 overlay_subtitle_list.removeAllViews();
                 if (overlay_placeholder != null) {
