@@ -4,6 +4,16 @@ All notable changes to **LiveWhisper** (`main`) and **CB's Whispers** (`thai`) a
 
 ---
 
+## [v1.0.3] - 2026-12-11
+### Fixed
+- `main` / `thai`：字幕窗拖动、缩放与旋转均限制在安全区；移除字幕窗拖到底部关闭的行为（`GlobalOverlay.java`、`create_overlay_translation_text.java`）。
+
+### Added
+- `main` / `thai`：顶栏一键贴边收起，识别继续运行；主界面可保存本次双语 TXT 至 Downloads 或复制全文（`MainActivity.java`、`SubtitleHistory.java`、主界面与悬浮窗布局）。
+- `main` / `thai`：新增 NVIDIA NIM、GitHub Models 预设，调整 Groq 推荐模型（`LLMTranslate.java`）；版本升级至 1.0.3（versionCode 4）。
+
+---
+
 ## [v1.0.2] - 2026-12-10
 ### Fixed
 - **泰语版启动字幕闪退修复（`thai`）**：修正分支切换时误解压旧版模型导致与 `zipformer-thai-2024-06-20` 词表不匹配的崩溃，恢复正确 `sherpa-onnx-zipformer-thai-2024-06-20`（`encoder/decoder/joiner.int8.onnx`）。

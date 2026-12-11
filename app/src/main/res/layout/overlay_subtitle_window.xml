@@ -7,6 +7,7 @@
     android:background="@drawable/bg_overlay_window">
 
     <LinearLayout
+        android:id="@+id/overlay_panel"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:orientation="vertical">
@@ -98,6 +99,17 @@
                 android:text="@string/overlay_lock_label"
                 android:textColor="@color/text_secondary"
                 android:textSize="11.5sp" />
+
+            <TextView
+                android:id="@+id/btn_overlay_collapse"
+                android:layout_width="26dp"
+                android:layout_height="32dp"
+                android:layout_marginEnd="4dp"
+                android:background="@drawable/bg_overlay_chip"
+                android:contentDescription="@string/subtitle_collapse"
+                android:gravity="center"
+                android:text="–"
+                android:textColor="@color/text_primary" />
 
             <!-- 一体化关闭按钮 -->
             <TextView
@@ -192,4 +204,14 @@
         android:text="⤡"
         android:textColor="@color/text_secondary"
         android:textSize="16sp" />
+    <TextView
+        android:id="@+id/btn_overlay_expand"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription="@string/subtitle_expand"
+        android:gravity="center"
+        android:text="@string/subtitle_badge"
+        android:textColor="@color/text_primary"
+        android:textSize="16sp"
+        android:visibility="gone" />
 </FrameLayout>

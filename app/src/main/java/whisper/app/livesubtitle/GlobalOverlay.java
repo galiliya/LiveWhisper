@@ -4,6 +4,9 @@ import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.pm.ActivityInfo;
 import android.graphics.PixelFormat;
+import android.graphics.Insets;
+import android.graphics.Rect;
+import android.view.WindowInsets;
 import android.os.Build;
 import android.view.Gravity;
 import android.view.LayoutInflater;
@@ -88,6 +91,7 @@ public class GlobalOverlay {
         state.onLongClickListener = onLongClickListener;
         state.onRemoveOverlayListener = onRemoveOverlayListener;
 
+        clampBounds(view, state, width, height, x, y);
         if (view.findViewById(R.id.btn_overlay_close) == null) {
             add_overlay_close_handle(view);
         }
@@ -105,15 +109,7 @@ public class GlobalOverlay {
         if (state == null) {
             return;
         }
-        refreshDisplayMetrics();
-        int clampedW = Math.max(dpToPx(160), Math.min(DisplayWidth, width));
-        int clampedH = Math.max(dpToPx(80), Math.min(DisplayHeight, height));
-        int maxX = Math.max(0, DisplayWidth - clampedW);
-        int maxY = Math.max(0, DisplayHeight - clampedH);
-        state.layoutParams.width = clampedW;
-        state.layoutParams.height = clampedH;
-        state.layoutParams.x = Math.max(0, Math.min(maxX, x));
-        state.layoutParams.y = Math.max(0, Math.min(maxY, y));
+        clampBounds(view, state, width, height, x, y);
         try {
             mWindowManager.updateViewLayout(view, state.layoutParams);
         } catch (Exception ignored) {
@@ -147,11 +143,31 @@ public class GlobalOverlay {
         return new int[]{state.layoutParams.x, state.layoutParams.y, state.layoutParams.width, state.layoutParams.height};
     }
 
-    private void refreshDisplayMetrics() {
-        android.util.DisplayMetrics dm = new android.util.DisplayMetrics();
-        mWindowManager.getDefaultDisplay().getMetrics(dm);
-        DisplayWidth = dm.widthPixels;
-        DisplayHeight = dm.heightPixels;
+    private void clampBounds(View view, OverlayState state, int width, int height, int x, int y) {
+        // LayoutParams offsets are relative to the system-inset frame, not the physical display.
+        int safeW;
+        int safeH;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            android.view.WindowMetrics metrics = mWindowManager.getMaximumWindowMetrics();
+            Rect bounds = metrics.getBounds();
+            Insets insets = metrics.getWindowInsets().getInsetsIgnoringVisibility(
+                    WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            safeW = bounds.width() - insets.left - insets.right;
+            safeH = bounds.height() - insets.top - insets.bottom;
+        } else {
+            android.util.DisplayMetrics dm = new android.util.DisplayMetrics();
+            mWindowManager.getDefaultDisplay().getMetrics(dm);
+            safeW = dm.widthPixels;
+            // API 29 app metrics may still include the status bar.
+            int status = mContext.getResources().getIdentifier("status_bar_height", "dimen", "android");
+            safeH = dm.heightPixels - (status != 0 ? mContext.getResources().getDimensionPixelSize(status) : 0);
+        }
+        if (width > 0) state.layoutParams.width = OverlayGeometry.fitSize(width, safeW);
+        if (height > 0) state.layoutParams.height = OverlayGeometry.fitSize(height, safeH);
+        state.layoutParams.x = OverlayGeometry.fitOffset(x,
+                width > 0 ? state.layoutParams.width : view.getWidth(), safeW);
+        state.layoutParams.y = OverlayGeometry.fitOffset(y,
+                height > 0 ? state.layoutParams.height : view.getHeight(), safeH);
     }
 
     private void add_overlay_close_handle(final View overlayView) {
@@ -210,7 +226,9 @@ public class GlobalOverlay {
                 || view.getId() == R.id.btn_overlay_pause_toggle
                 || view.getId() == R.id.btn_overlay_lock
                 || view.getId() == R.id.btn_overlay_close
-                || view.getId() == R.id.btn_overlay_scroll_bottom) {
+                || view.getId() == R.id.btn_overlay_scroll_bottom
+                || view.getId() == R.id.btn_overlay_collapse
+                || view.getId() == R.id.btn_overlay_expand) {
             view.setOnTouchListener(null);
             return;
         }
@@ -267,8 +285,8 @@ public class GlobalOverlay {
     }
     private View.OnTouchListener newSimpleOnTouchListener(final View overlayView, final OverlayState state) {
         return new View.OnTouchListener() {
-            private final int[] overlayViewLocation = {0, 0};
-            private final int[] removeViewLocation = {0, 0};
+            private final boolean canDragToClose = overlayView.getId() != R.id.overlay_subtitle_root
+                    && state.onRemoveOverlayListener != null;
             private final int touchSlop = ViewConfiguration.get(mContext).getScaledTouchSlop();
 
             @SuppressLint("ClickableViewAccessibility")
@@ -282,7 +300,7 @@ public class GlobalOverlay {
                         state.initialTouchY = event.getRawY();
                         state.isOverRemoveView = false;
                         state.isDragging = false;
-                        mRemoveView.setVisibility(View.VISIBLE);
+                        if (canDragToClose) mRemoveView.setVisibility(View.VISIBLE);
                         return true;
 
                     case MotionEvent.ACTION_MOVE:
@@ -294,28 +312,20 @@ public class GlobalOverlay {
                         }
 
                         if (state.isDragging) {
-                            refreshDisplayMetrics();
-                            int viewW = state.layoutParams.width > 0 ? state.layoutParams.width : overlayView.getWidth();
-                            int viewH = state.layoutParams.height > 0 ? state.layoutParams.height : overlayView.getHeight();
-                            int maxX = Math.max(0, DisplayWidth - viewW);
-                            int maxY = Math.max(0, DisplayHeight - viewH);
-                            state.layoutParams.x = Math.max(0, Math.min(maxX, state.initialX + deltaX));
-                            state.layoutParams.y = Math.max(0, Math.min(maxY, state.initialY + deltaY));
+                            clampBounds(overlayView, state, state.layoutParams.width,
+                                    state.layoutParams.height, state.initialX + deltaX, state.initialY + deltaY);
 
                             try {
                                 mWindowManager.updateViewLayout(overlayView, state.layoutParams);
                             } catch (Exception ignored) {
                             }
 
-                            overlayView.getLocationOnScreen(overlayViewLocation);
-                            mRemoveView.getLocationOnScreen(removeViewLocation);
 
-                            state.isOverRemoveView = isOverlayTouchingRemoveView(overlayView);
                         }
                         return true;
 
                     case MotionEvent.ACTION_UP:
-                        state.isOverRemoveView = isOverlayTouchingRemoveView(overlayView);
+                        state.isOverRemoveView = canDragToClose && state.isDragging && isOverlayTouchingRemoveView(overlayView);
                         if (state.isOverRemoveView) {
                             removeOverlayView(overlayView, true);
                         } else if (!state.isDragging && state.onClickListener != null) {
@@ -375,20 +385,11 @@ public class GlobalOverlay {
                         return true;
 
                     case MotionEvent.ACTION_MOVE:
-                        refreshDisplayMetrics();
                         int deltaX = (int) (event.getRawX() - startTouchX);
                         int deltaY = (int) (event.getRawY() - startTouchY);
-
-                        int maxWidth = Math.max(minWidth, DisplayWidth);
-                        int maxHeight = Math.max(minHeight, DisplayHeight);
-
-                        state.layoutParams.width = Math.max(
-                                minWidth,
-                                Math.min(maxWidth, startWidth + deltaX));
-
-                        state.layoutParams.height = Math.max(
-                                minHeight,
-                                Math.min(maxHeight, startHeight + deltaY));
+                        clampBounds(overlayView, state, Math.max(minWidth, startWidth + deltaX),
+                                Math.max(minHeight, startHeight + deltaY),
+                                state.layoutParams.x, state.layoutParams.y);
 
                         try {
                             mWindowManager.updateViewLayout(overlayView, state.layoutParams);
@@ -449,7 +450,11 @@ public class GlobalOverlay {
 
         // Explicit top-left origin: with gravity 0 WindowManager centers the window,
         // which put the mic button in the middle of the screen.
-        params.gravity = Gravity.TOP | Gravity.START;
+        params.gravity = Gravity.TOP | Gravity.LEFT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            params.setFitInsetsTypes(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            params.setFitInsetsIgnoringVisibility(true);
+        }
 
         return params;
     }
