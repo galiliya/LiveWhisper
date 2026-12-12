@@ -56,6 +56,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
 
+import android.os.SystemClock;
 import android.media.AudioAttributes;
 import android.media.projection.MediaProjection;
 import android.media.projection.MediaProjectionManager;
@@ -79,6 +80,17 @@ public class AudioCaptureService extends Service {
     private final int channelConfig = AudioFormat.CHANNEL_IN_MONO;
     //private final int audioSource = MediaRecorder.AudioSource.MIC;
     private Vad vad;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private long captureSession;
+    private String pendingPrefix;
+    private long prefixEnd, prefixDetected;
+    private final Runnable flushPrefix = () -> {
+        if (pendingPrefix != null) {
+            String text = pendingPrefix;
+            pendingPrefix = null;
+            dispatch(text, prefixDetected);
+        }
+    };
     private String lastAsrText = "";
     private long lastAsrTimeMs = 0L;
     //private String lastVoiceString = "";
@@ -190,54 +202,24 @@ public class AudioCaptureService extends Service {
         }
 
         // =========================================================
-        // STOP WHISPER EXECUTOR
-        // =========================================================
-        if (recognitionExecutor != null) {
-            recognitionExecutor.shutdown();
-
+        // Drain queued segments off the UI thread. Release native models only after their last user.
+        main.removeCallbacks(flushPrefix);
+        flushPrefix.run();
+        ExecutorService worker = recognitionExecutor;
+        if (worker != null) worker.shutdown();
+        initializationExecutor.shutdown();
+        new Thread(() -> {
             try {
-                if (!recognitionExecutor.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS)) {
-                    Log.w(TAG,"Recognition executor did not finish in time");
-                    recognitionExecutor.shutdownNow();
-                }
-            } catch (InterruptedException e) {
-                recognitionExecutor.shutdownNow();
+                awaitShutdown(initializationExecutor);
+                if (worker != null) awaitShutdown(worker);
+                if (vad != null) vad.release();
+                if (offlineRecognizer != null) offlineRecognizer.release();
+            } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
+            } finally {
+                main.postDelayed(() -> translationExecutor.shutdown(), 15000);
             }
-            recognitionExecutor = null;
-        }
-
-        // =========================================================
-        // STOP INITIALIZATION EXECUTOR
-        // =========================================================
-        if (initializationExecutor != null) {
-            initializationExecutor.shutdownNow();
-            initializationExecutor = null;
-        }
-
-        // =========================================================
-        // STOP TRANSLATION EXECUTOR
-        // =========================================================
-        if (translationExecutor != null) {
-            translationExecutor.shutdownNow();
-            translationExecutor = null;
-        }
-
-        // =========================================================
-        // RELEASE VAD
-        // =========================================================
-        if (vad != null) {
-            vad.release();
-            vad = null;
-        }
-
-        // =========================================================
-        // RELEASE WHISPER
-        // =========================================================
-        if (offlineRecognizer != null) {
-            offlineRecognizer.release();
-            offlineRecognizer = null;
-        }
+        }, "subtitle-drain").start();
 
         if (mediaProjection != null) {
             try {
@@ -259,6 +241,10 @@ public class AudioCaptureService extends Service {
         }
 
         super.onDestroy();
+    }
+
+    private static void awaitShutdown(ExecutorService pool) throws InterruptedException {
+        while (!pool.awaitTermination(8, java.util.concurrent.TimeUnit.SECONDS)) pool.shutdownNow();
     }
 
     @Override
@@ -434,15 +420,11 @@ public class AudioCaptureService extends Service {
                 translation = translation.replaceAll("(?<=[A-Za-z0-9])\\s+(?=[\\u4E00-\\u9FFF])", "");
             }
         }
-        LLMTranslate.addContext(contextSource, translation);
+        if (!create_overlay_translation_text.current(captureSession)) return;
 
         TRANSLATION_TEXT.STRING = translation;
         if (translation != null && !translation.isEmpty()) {
-            if (RECOGNIZING_STATUS.IS_RECOGNIZING) {
-                create_overlay_translation_text.updateSubtitle(subtitleId, displaySource, translation);
-            } else {
-                create_overlay_translation_text.setSubtitlesVisible(false);
-            }
+            create_overlay_translation_text.updateSubtitle(subtitleId, displaySource, translation);
         } else {
             create_overlay_translation_text.markSubtitleFailed(subtitleId);
         }
@@ -514,7 +496,9 @@ public class AudioCaptureService extends Service {
                     JSONArray jsonArray = new JSONArray(responseString);
                     for (int i = 0; i < jsonArray.length(); i++) {
                         if (!jsonArray.isNull(i)) {
-                            TRANSLATION.set(TRANSLATION.get()+ jsonArray.getString(i));
+                            JSONArray detected = jsonArray.optJSONArray(i);
+                            String translated = detected == null ? jsonArray.optString(i, "") : detected.optString(0, "");
+                            TRANSLATION.set(TRANSLATION.get() + translated);
                         }
                     }
                     //Log.d("FullGoogleTranslate1", "TRANSLATION: " + TRANSLATION.get());
@@ -558,7 +542,7 @@ public class AudioCaptureService extends Service {
             return "";
         }
         String finalSENTENCE = SENTENCE;
-        if (RECOGNIZING_STATUS.IS_RECOGNIZING && finalSENTENCE != null) {
+        if (finalSENTENCE != null) {
             translationExecutor.execute(() -> {
                 HttpClient httpClient;
                 try {
@@ -609,7 +593,7 @@ public class AudioCaptureService extends Service {
         return TRANSLATION.toString();
     }
 
-    private void processSamples() {
+    private void processSamples(ExecutorService worker) {
         Log.i(TAG, "processing samples");
 
         int bufferSize = 512;
@@ -621,13 +605,8 @@ public class AudioCaptureService extends Service {
             return;
         }
 
-        if (recognitionExecutor == null || recognitionExecutor.isShutdown() || recognitionExecutor.isTerminated()) {
-            recognitionExecutor = Executors.newSingleThreadExecutor();
-        }
-
-        Handler mainHandler = new Handler(Looper.getMainLooper());
-
-        while (RECOGNIZING_STATUS.IS_RECOGNIZING && !serviceStopping) {
+        long totalSamples = 0;
+        while (!Thread.currentThread().isInterrupted() && RECOGNIZING_STATUS.IS_RECOGNIZING && !serviceStopping) {
             int ret = record.read(buffer, 0, buffer.length);
 
             if (ret <= 0) {
@@ -640,74 +619,90 @@ public class AudioCaptureService extends Service {
                 samples[i] = buffer[i] / 32768.0f;
             }
 
+            totalSamples += ret;
             vad.acceptWaveform(samples);
+            drainSegments(worker, totalSamples);
+        }
+        if ((serviceStopping || !RECOGNIZING_STATUS.IS_RECOGNIZING) && !worker.isShutdown()) {
+            vad.flush();
+            drainSegments(worker, totalSamples);
+        }
+        Log.i(TAG, "processSamples finished");
+    }
 
-            while (!vad.empty()) {
-                SpeechSegment segment = vad.front();
-
-                if (serviceStopping || recognitionExecutor.isShutdown()) {
-                    break;
-                }
-
-                recognitionExecutor.execute(() -> {
+    private void drainSegments(ExecutorService worker, long totalSamples) {
+        while (!vad.empty() && !worker.isShutdown()) {
+            SpeechSegment segment = vad.front();
+            vad.pop();
+            long queued = SystemClock.elapsedRealtime();
+            long end = segment.getStart() + (long) segment.getSamples().length;
+            long tailMs = Math.max(0, totalSamples - end) * 1000 / sampleRate;
+            try {
+                worker.execute(() -> {
                     try {
-                        if (serviceStopping || !RECOGNIZING_STATUS.IS_RECOGNIZING) {
-                            return;
-                        }
-
-                        String text = cleanText(runSecondPass(segment.getSamples()));
-
-                        if (serviceStopping || !RECOGNIZING_STATUS.IS_RECOGNIZING) {
-                            return;
-                        }
-
-                        if (text != null && !text.trim().isEmpty()) {
-                            final String finalText = text.trim();
-                            if (shouldSkipNoiseOrDuplicate(finalText)) {
-                                return;
+                        long start = SystemClock.elapsedRealtime();
+                        if (start - queued > 8000 || !create_overlay_translation_text.current(captureSession)) return;
+                        String text = cleanText(runSecondPass(segment.getSamples())).trim();
+                        Log.i(TAG, "audioMs=" + segment.getSamples().length * 1000L / sampleRate + " tailMs=" + tailMs
+                                + " asrQueueMs=" + (start - queued) + " asrMs=" + (SystemClock.elapsedRealtime() - start));
+                        if (text.isEmpty() || shouldSkipNoiseOrDuplicate(text)) return;
+                        main.post(() -> {
+                            if (recognitionExecutor == worker || serviceStopping) {
+                                acceptText(text, segment.getStart(), end, queued - tailMs);
                             }
-
-                            mainHandler.post(() -> {
-                                if (serviceStopping || !RECOGNIZING_STATUS.IS_RECOGNIZING) {
-                                    return;
-                                }
-
-                                VOICE_TEXT.STRING = finalText.substring(0, 1).toUpperCase() + finalText.substring(1);
-                                MainActivity.voice_text.setText(VOICE_TEXT.STRING);
-                                MainActivity.voice_text.setSelection(MainActivity.voice_text.getText().length());
-                                if (MainActivity.full_voice_text != null && !VOICE_TEXT.STRING.isEmpty()) {
-                                    appendText(MainActivity.full_voice_text, "\n" + VOICE_TEXT.STRING);
-                                    MainActivity.full_voice_text.setSelection(MainActivity.full_voice_text.getText().length());
-                                    MainActivity.full_voice_text.setGravity(Gravity.BOTTOM);
-                                    if (VOICE_TEXT.STRING != null && !Objects.equals(VOICE_TEXT.STRING, "")) {
-                                        final String displaySource = VOICE_TEXT.STRING;
-                                        final long subtitleId = create_overlay_translation_text.createPendingSubtitle(displaySource);
-                                        final String sentenceForTranslation = isChineseDst()
-                                                ? NameLexicon.apply(getApplicationContext(), displaySource)
-                                                : displaySource;
-                                        if (LLMTranslate.isEnabled(getApplicationContext())) {
-                                            LLMTranslate.translateAsync(getApplicationContext(), sentenceForTranslation, LANGUAGE.SRC, LANGUAGE.DST, result -> {
-                                                if (result != null) {
-                                                    applyTranslation(subtitleId, displaySource, sentenceForTranslation, result);
-                                                } else {
-                                                    translateWithGoogle(subtitleId, displaySource, sentenceForTranslation);
-                                                }
-                                            });
-                                        } else {
-                                            translateWithGoogle(subtitleId, displaySource, sentenceForTranslation);
-                                        }
-                                    }
-                                }
-                            });
-                        }
+                        });
                     } catch (Exception e) {
                         Log.e(TAG, "Final recognition error", e);
                     }
                 });
-                vad.pop();
+            } catch (java.util.concurrent.RejectedExecutionException stopped) {
+                return;
             }
         }
-        Log.i(TAG, "processSamples finished");
+    }
+
+    private void acceptText(String text, long start, long end, long detected) {
+        if (!create_overlay_translation_text.current(captureSession)) return;
+        main.removeCallbacks(flushPrefix);
+        if (pendingPrefix != null) {
+            if (SpeechJoiner.canJoin(text, (start - prefixEnd) * 1000 / sampleRate)) {
+                text = pendingPrefix + " " + text;
+                pendingPrefix = null;
+            } else flushPrefix.run();
+        }
+        if (!serviceStopping && SpeechJoiner.incomplete(text, LANGUAGE.SRC)) {
+            pendingPrefix = text;
+            prefixEnd = end;
+            prefixDetected = detected;
+            main.postDelayed(flushPrefix, SpeechJoiner.WAIT_MS);
+        } else dispatch(text, detected);
+    }
+
+    private void dispatch(String raw, long detected) {
+        if (!create_overlay_translation_text.current(captureSession)) return;
+        String display = raw.substring(0, 1).toUpperCase() + raw.substring(1);
+        if (!serviceStopping) {
+            VOICE_TEXT.STRING = display;
+            if (MainActivity.voice_text != null) {
+                MainActivity.voice_text.setText(display);
+                MainActivity.voice_text.setSelection(MainActivity.voice_text.getText().length());
+            }
+            if (MainActivity.full_voice_text != null) {
+                MainActivity.full_voice_text.append("\n" + display);
+                MainActivity.full_voice_text.setGravity(Gravity.BOTTOM);
+            }
+        }
+        long id = create_overlay_translation_text.createPendingSubtitle(captureSession, display);
+        String sentence = isChineseDst() ? NameLexicon.apply(getApplicationContext(), display) : display;
+        if (LLMTranslate.isEnabled(getApplicationContext())) {
+            LLMTranslate.translateAsync(getApplicationContext(), raw, sentence, LANGUAGE.SRC, LANGUAGE.DST, result -> {
+                if (result == null) translateWithGoogle(id, display, sentence);
+                else {
+                    Log.i(TAG, "endToResultMs=" + (SystemClock.elapsedRealtime() - detected));
+                    applyTranslation(id, display, sentence, result);
+                }
+            }, result -> applyTranslation(id, display, sentence, result));
+        } else translateWithGoogle(id, display, sentence);
     }
 
     private boolean shouldSkipNoiseOrDuplicate(String text) {
@@ -780,14 +775,14 @@ public class AudioCaptureService extends Service {
     }
 
     private String runSecondPass(float[] samples) {
-        if (serviceStopping) {
+        if (Thread.currentThread().isInterrupted()) {
             return "";
         }
 
         float[] prepared = prepareSamplesForAsr(samples);
 
         // Optional cloud high-precision ASR (Groq Whisper); falls back to local on off/error.
-        if (CloudAsr.isEnabled(getApplicationContext())) {
+        if (!serviceStopping && CloudAsr.isEnabled(getApplicationContext())) {
             String cloudText = CloudAsr.transcribeSync(getApplicationContext(), prepared, LANGUAGE.SRC);
             if (cloudText != null && !cloudText.isEmpty()) {
                 return cloudText;
@@ -803,19 +798,19 @@ public class AudioCaptureService extends Service {
         try {
             stream = offlineRecognizer.createStream();
 
-            if (serviceStopping) {
+            if (Thread.currentThread().isInterrupted()) {
                 return "";
             }
 
             stream.acceptWaveform(prepared, sampleRate);
 
-            if (serviceStopping) {
+            if (Thread.currentThread().isInterrupted()) {
                 return "";
             }
 
             offlineRecognizer.decode(stream);
 
-            if (serviceStopping) {
+            if (Thread.currentThread().isInterrupted()) {
                 return "";
             }
 
@@ -945,16 +940,6 @@ public class AudioCaptureService extends Service {
                             Log.i(TAG, "MediaProjection stopped");
                             serviceStopping = true;
                             RECOGNIZING_STATUS.IS_RECOGNIZING = false;
-                            stopAudioCapture();
-
-                            if (audioRecord != null) {
-                                try {
-                                    audioRecord.release();
-                                } catch (Exception ignored) {
-                                }
-
-                                audioRecord = null;
-                            }
                             stopSelf();
                         }
                     };
@@ -981,10 +966,12 @@ public class AudioCaptureService extends Service {
                 capturePrepared = true;
                 Log.i(TAG, "AudioCaptureService READY");
 
-                if (startPending) {
-                    startPending = false;
-                    startAudioCapture();
-                }
+                main.post(() -> {
+                    if (startPending && !serviceStopping) {
+                        startPending = false;
+                        startAudioCapture();
+                    }
+                });
             });
 
         } catch (Exception e) {
@@ -996,22 +983,14 @@ public class AudioCaptureService extends Service {
     private void restartRecognitionForLanguageChange() {
         boolean wasRecognizing = RECOGNIZING_STATUS.IS_RECOGNIZING;
         Log.i(TAG, "Language changed to " + LANGUAGE.SRC_DIALECT + " / " + LANGUAGE.SRC + ", restarting recognizer");
-        // Stop audio processing only.
         stopAudioCapture();
 
-        // Discard the old recognizer
-        if (offlineRecognizer != null) {
-            try {
-                offlineRecognizer.release();
-            } catch (Exception e) {
-                Log.w(TAG, "Failed to release old OfflineRecognizer", e);
-            }
-            offlineRecognizer = null;
-        }
-        // Ensure that the new model is created after the old recognizer has finished
+        // Decoding may still hold a native stream after shutdownNow().
         initializationExecutor.execute(() -> {
-            if (serviceStopping) {
-                return;
+            if (serviceStopping) return;
+            if (offlineRecognizer != null) {
+                offlineRecognizer.release();
+                offlineRecognizer = null;
             }
             Log.i(TAG, "Initializing OfflineRecognizer for " + LANGUAGE.SRC);
             initOfflineRecognizer();
@@ -1062,8 +1041,15 @@ public class AudioCaptureService extends Service {
             return;
         }
 
+        if (audioRecord.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
+            RECOGNIZING_STATUS.IS_RECOGNIZING = false;
+            return;
+        }
+        if (captureSession == 0) captureSession = create_overlay_translation_text.beginSession();
+        lastAsrText = "";
         recognitionExecutor = Executors.newSingleThreadExecutor();
-        recordingThread = new Thread(this::processSamples,"AudioPlaybackCaptureThread");
+        ExecutorService worker = recognitionExecutor;
+        recordingThread = new Thread(() -> processSamples(worker), "AudioPlaybackCaptureThread");
         recordingThread.start();
         create_overlay_translation_text.refreshPauseState();
         new Handler(Looper.getMainLooper()).post(MainActivity::updateStatusSummary);
@@ -1071,6 +1057,8 @@ public class AudioCaptureService extends Service {
     }
 
     private void stopAudioCapture() {
+        main.removeCallbacks(flushPrefix);
+        flushPrefix.run();
         startPending = false;
         RECOGNIZING_STATUS.IS_RECOGNIZING = false;
         if (audioRecord != null) {
@@ -1086,21 +1074,25 @@ public class AudioCaptureService extends Service {
 
         if (recordingThread != null) {
             recordingThread.interrupt();
+            try {
+                recordingThread.join(500);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
             recordingThread = null;
         }
 
         if (recognitionExecutor != null) {
-            recognitionExecutor.shutdownNow();
+            ExecutorService retiring = recognitionExecutor;
+            retiring.shutdownNow();
+            initializationExecutor.execute(() -> {
+                try { awaitShutdown(retiring); }
+                catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
+            });
             recognitionExecutor = null;
         }
 
         Log.i(TAG, "Stopped AudioPlaybackCapture recording");
-    }
-
-    private void appendText(final TextView tv, final String text){
-        if (tv != null) {
-            new Handler(Looper.getMainLooper()).post(() -> tv.append(text));
-        }
     }
 
 }

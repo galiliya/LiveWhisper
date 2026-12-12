@@ -3,6 +3,10 @@ package whisper.app.livesubtitle;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Handler;
+import android.os.SystemClock;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.PriorityBlockingQueue;
 import android.os.Looper;
 import android.util.Log;
 
@@ -45,8 +49,18 @@ public final class LLMTranslate {
     private static final Deque<String> RECENT_SOURCES = new ArrayDeque<>();
     private static String lastLangPair = "";
     private static final Map<String, Long> COOLDOWN_UNTIL = new ConcurrentHashMap<>();
-    private static final java.util.concurrent.ExecutorService TRANSLATE_POOL =
-            java.util.concurrent.Executors.newFixedThreadPool(3);
+    static final String KEY_CORRECTION = "smart_translation_correction";
+    private static final TranslationQuality.Budget BUDGET = new TranslationQuality.Budget();
+    private static final ThreadPoolExecutor TRANSLATE_POOL = new ThreadPoolExecutor(3, 3, 0L,
+            TimeUnit.MILLISECONDS, new PriorityBlockingQueue<>());
+    private static volatile long session;
+
+    static void beginSession() {
+        synchronized (RECENT_SOURCES) {
+            session++;
+            RECENT_SOURCES.clear();
+        }
+    }
 
     public static final class ProviderPreset {
         public final String id;
@@ -122,6 +136,7 @@ public final class LLMTranslate {
 
     private static final class CallResult {
         final String text;
+        long retryAfterMs;
         final int httpCode;
         final String error;
 
@@ -248,12 +263,11 @@ public final class LLMTranslate {
         return "";
     }
 
-    public static void addContext(String source, String translation) {
-        // Context is now snapshotted strictly from raw ASR sources at dispatch time
-        // to prevent wrong translations from polluting subsequent sentences.
-    }
-
-    public static void translateAsync(Context c, String text, String src, String dst, Callback cb) {
+    static void translateAsync(Context c, String rawSource, String text, String src, String dst,
+                               Callback cb, Callback correction) {
+        final long generation = session;
+        final long queued = SystemClock.elapsedRealtime();
+        final Handler main = new Handler(Looper.getMainLooper());
         SharedPreferences p = prefs(c);
         final List<Profile> profiles = loadProfiles(c);
         final String glossary = p.getString("llm_glossary", DEFAULT_GLOSSARY).trim();
@@ -266,40 +280,94 @@ public final class LLMTranslate {
                 lastLangPair = langPair;
             }
             contextSnapshot = new ArrayList<>(RECENT_SOURCES);
-            if (!source.isEmpty()) {
-                RECENT_SOURCES.addLast(source);
+            if (!rawSource.isEmpty()) {
+                RECENT_SOURCES.addLast(rawSource);
                 while (RECENT_SOURCES.size() > MAX_CONTEXT) RECENT_SOURCES.removeFirst();
             }
         }
 
-        TRANSLATE_POOL.execute(() -> {
-            String result = null;
-            long now = System.currentTimeMillis();
-            for (int i = 0; i < profiles.size(); i++) {
+        boolean enabled = p.getBoolean(KEY_CORRECTION, true) && profiles.stream().filter(Profile::isReady).limit(2).count() == 2;
+        TRANSLATE_POOL.execute(new TranslationTask(false, () -> {
+            Log.i(TAG, "translationQueueMs=" + (SystemClock.elapsedRealtime() - queued));
+            int attempts = 0;
+            for (int i = 0; i < profiles.size() && attempts < 3; i++) {
+                if (generation != session) return;
                 Profile prof = profiles.get(i);
-                if (!prof.isReady()) continue;
-                Long until = COOLDOWN_UNTIL.get(prof.cooldownKey());
-                if (until != null && now < until) {
-                    Log.d(TAG, "Skip cooled-down profile #" + (i + 1) + " (" + prof.model + ")");
-                    continue;
+                if (!available(prof)) continue;
+                if (SystemClock.elapsedRealtime() - queued > 12000) break;
+                attempts++;
+                String first = request(prof, i, glossary, source, src, dst, contextSnapshot, false);
+                if (first == null) continue;
+                long checkStart = SystemClock.elapsedRealtime();
+                TranslationQuality.Grade grade = enabled ? TranslationQuality.grade(rawSource, first, isSimplifiedChinese(dst))
+                        : TranslationQuality.Grade.OK;
+                Log.i(TAG, "quality=" + grade + " checkMs=" + (SystemClock.elapsedRealtime() - checkStart));
+                if (grade != TranslationQuality.Grade.UNREADABLE) {
+                    main.post(() -> { if (generation == session) cb.onResult(first); });
                 }
-                long t0 = System.currentTimeMillis();
-                CallResult r = translateSync(prof.baseUrl, prof.model, prof.apiKey, glossary, source, src, dst, contextSnapshot);
-                long elapsed = System.currentTimeMillis() - t0;
-                if (r.text != null && !r.text.isEmpty()) {
-                    Log.i(TAG, "Profile #" + (i + 1) + " [" + prof.provider + "/" + prof.model + "] OK in " + elapsed + "ms");
-                    result = r.text;
-                    break;
+                if (grade == TranslationQuality.Grade.OK) return;
+                // Only the next distinct, ready model may retry. Never feed it the first answer.
+                if (attempts < 3 && next(profiles, i, prof) >= 0 && BUDGET.reserve()) {
+                    final int index = i;
+                    TRANSLATE_POOL.execute(new TranslationTask(true, () -> {
+                        try {
+                            long now = SystemClock.elapsedRealtime();
+                            int target = next(profiles, index, prof);
+                            if (generation != session) return;
+                            if (now - queued > 8000 || target < 0 || !BUDGET.start(now)) {
+                                if (grade == TranslationQuality.Grade.UNREADABLE) main.post(() -> correction.onResult(null));
+                                return;
+                            }
+                            String second = request(profiles.get(target), target, glossary, source, src, dst, contextSnapshot, true);
+                            if (TranslationQuality.grade(rawSource, second, isSimplifiedChinese(dst)) == TranslationQuality.Grade.OK) {
+                                main.post(() -> { if (generation == session) correction.onResult(second); });
+                                return;
+                            }
+                        } finally {
+                            BUDGET.release();
+                            // A failed correction must never replace readable text or start another API call.
+                        }
+                        if (grade == TranslationQuality.Grade.UNREADABLE) main.post(() -> correction.onResult(null));
+                    }));
+                } else if (grade == TranslationQuality.Grade.UNREADABLE) {
+                    main.post(() -> correction.onResult(null));
                 }
-                Log.w(TAG, "Profile #" + (i + 1) + " [" + prof.provider + "/" + prof.model + "] failed HTTP="
-                        + r.httpCode + " (" + elapsed + "ms): " + r.error);
-                if (r.httpCode == 429 || r.httpCode == 402 || r.httpCode == 403) {
-                    COOLDOWN_UNTIL.put(prof.cooldownKey(), System.currentTimeMillis() + COOLDOWN_MS);
-                }
+                return;
             }
-            final String finalResult = result;
-            new Handler(Looper.getMainLooper()).post(() -> cb.onResult(finalResult));
-        });
+            // A final Google fallback counts toward the same three-call ceiling.
+            boolean allowFallback = attempts < 3 && SystemClock.elapsedRealtime() - queued <= 12000;
+            main.post(() -> {
+                if (generation == session) {
+                    if (allowFallback) cb.onResult(null);
+                    else correction.onResult(null);
+                }
+            });
+        }));
+    }
+
+    private static boolean available(Profile p) {
+        return p.isReady() && SystemClock.elapsedRealtime() >= COOLDOWN_UNTIL.getOrDefault(p.cooldownKey(), 0L);
+    }
+
+    private static int next(List<Profile> profiles, int index, Profile original) {
+        for (int j = index + 1; j < profiles.size(); j++) {
+            Profile p = profiles.get(j);
+            if (available(p) && !p.model.equalsIgnoreCase(original.model)) return j;
+        }
+        return -1;
+    }
+
+    private static String request(Profile prof, int index, String glossary, String source, String src,
+                                  String dst, List<String> context, boolean correction) {
+        long start = SystemClock.elapsedRealtime();
+        CallResult r = translateSync(prof.baseUrl, prof.model, prof.apiKey, glossary, source, src, dst, context, correction);
+        long elapsed = SystemClock.elapsedRealtime() - start;
+        Log.i(TAG, (correction ? "Correction" : "Profile") + " #" + (index + 1) + " HTTP=" + r.httpCode + " ms=" + elapsed);
+        if (r.httpCode == 429 || r.httpCode == 402 || r.httpCode == 403) {
+            COOLDOWN_UNTIL.merge(prof.cooldownKey(), SystemClock.elapsedRealtime() +
+                    (r.retryAfterMs > 0 ? r.retryAfterMs : COOLDOWN_MS), Math::max);
+        }
+        return r.text;
     }
 
     public static void testProfileAsync(Profile profile, TestCallback cb) {
@@ -310,7 +378,7 @@ public final class LLMTranslate {
             }
             long t0 = System.currentTimeMillis();
             CallResult r = translateSync(profile.baseUrl, profile.model, profile.apiKey, "",
-                    "I just got here, let's get started.", "en", "zh-CN", Collections.emptyList());
+                    "I just got here, let's get started.", "en", "zh-CN", Collections.emptyList(), false);
             long elapsed = System.currentTimeMillis() - t0;
             new Handler(Looper.getMainLooper()).post(() -> {
                 if (r.text != null && !r.text.isEmpty()) {
@@ -455,12 +523,22 @@ public final class LLMTranslate {
     }
 
     private static CallResult translateSync(String base, String model, String key,
-                                            String glossary, String text, String src, String dst, List<String> contextLines) {
+                                            String glossary, String text, String src, String dst, List<String> contextLines, boolean correction) {
         HttpURLConnection conn = null;
         try {
             JSONArray messages = new JSONArray();
 
             String systemPrompt = buildSystemPrompt(src, dst, glossary);
+            if (isSimplifiedChinese(dst)) {
+                systemPrompt += "\n短句短译。上文只用于消歧，禁止添加称呼、评价或人物关系。";
+                if ("th".equalsIgnoreCase(src)) systemPrompt += "\n语气词融入中文，称谓按语境处理。泰文数字转阿拉伯数字，อีพี๑๗=第17集，๓ชั่วโมง=3小时。";
+                if ("nvidia/nemotron-3.5-bolt-e4b".equalsIgnoreCase(model))
+                    systemPrompt += "\n正文完整译成中文，不残留泰文或拼音式音译。仅保留必要的英文姓名、品牌及缩写。禁止输出推理。";
+                if (correction) systemPrompt += "\n独立核对数值和单位，完整翻译当前句，检查并消除未翻译的外语正文。";
+            } else {
+                systemPrompt += "\nKeep short phrases short. Never invent relationships, opinions or titles.";
+                if (correction) systemPrompt += " Double-check quantities and translate the entire current utterance.";
+            }
             JSONObject sys = new JSONObject();
             sys.put("role", "system");
             sys.put("content", systemPrompt);
@@ -518,16 +596,28 @@ public final class LLMTranslate {
             int code = conn.getResponseCode();
             String raw = readStream(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream());
             if (code != 200) {
-                return new CallResult(null, code, extractErrorHint(code, raw));
+                CallResult failure = new CallResult(null, code, extractErrorHint(code, raw));
+                String retry = conn.getHeaderField("Retry-After");
+                if (retry != null) {
+                    try {
+                        failure.retryAfterMs = Math.min(86400L, Math.max(0L, Long.parseLong(retry.trim()))) * 1000;
+                    } catch (NumberFormatException date) {
+                        failure.retryAfterMs = conn.getHeaderFieldDate("Retry-After", 0) - System.currentTimeMillis();
+                    }
+                }
+                return failure;
             }
             JSONObject json = new JSONObject(raw);
             JSONArray choices = json.optJSONArray("choices");
             if (choices == null || choices.length() == 0) {
                 return new CallResult(null, code, "空回复");
             }
-            String content = choices.getJSONObject(0).getJSONObject("message").optString("content", "").trim();
+            JSONObject message = choices.getJSONObject(0).getJSONObject("message");
+            String content = message.isNull("content") ? "" : message.optString("content", "").trim();
             // Strip any accidental <think>...</think> blocks from reasoning models.
-            content = content.replaceAll("(?s)<think>.*?</think>", "").trim();
+            content = content.replaceAll("(?is)<think>.*?(?:</think>|$)", "").trim()
+                    .replaceFirst("(?i)^(?:翻译如下|译文|translation)[:：]\\s*", "").trim();
+            if (isSimplifiedChinese(dst)) content = TranslationQuality.digits(content);
             if (content.startsWith("\"") && content.endsWith("\"") && content.length() > 1) {
                 content = content.substring(1, content.length() - 1).trim();
             }

@@ -1136,6 +1136,8 @@ public class MainActivity extends AppCompatActivity {
             });
         }
 
+        SwitchCompat correction = view.findViewById(R.id.switch_translation_correction);
+        correction.setChecked(p.getBoolean(LLMTranslate.KEY_CORRECTION, true));
         swEnabled.setChecked(p.getBoolean("llm_enabled", false));
         boolean cloudAsrOn = p.getBoolean(CloudAsr.KEY_ENABLED, false);
         swCloudAsr.setChecked(cloudAsrOn);
@@ -1429,6 +1431,7 @@ public class MainActivity extends AppCompatActivity {
                     CloudAsr.resetCooldown();
                     p.edit()
                             .putBoolean("llm_enabled", swEnabled.isChecked())
+                            .putBoolean(LLMTranslate.KEY_CORRECTION, correction.isChecked())
                             .putBoolean(CloudAsr.KEY_ENABLED, swCloudAsr.isChecked())
                             .putString(CloudAsr.KEY_PROVIDER, selectedAsrProvider[0])
                             .putString(CloudAsr.KEY_BASE_URL, etCloudAsrBaseUrl.getText().toString().trim())

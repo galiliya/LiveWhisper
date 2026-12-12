@@ -87,4 +87,6 @@
     <string name="subtitle_empty">本次还没有字幕记录</string>
     <string name="subtitle_saved">已保存至 Downloads/%1$s</string>
     <string name="subtitle_save_failed">字幕保存失败，请检查可用空间后重试</string>
+    <string name="settings_correction">智能译文纠错</string>
+    <string name="settings_correction_desc">异常时将原文和最近两句原文发送给下一可用模型，可能产生额外费用。需配置至少两个模型。</string>
 </resources>

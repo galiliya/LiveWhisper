@@ -504,6 +504,24 @@
                     android:paddingEnd="14dp"
                     android:paddingBottom="10dp">
 
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/switch_translation_correction"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:minHeight="48dp"
+                        android:text="@string/settings_correction"
+                        android:textColor="@color/text_primary"
+                        app:thumbTint="@color/text_on_accent"
+                        app:trackTint="@color/switch_track_tint" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginBottom="14dp"
+                        android:text="@string/settings_correction_desc"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="12sp" />
+
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"

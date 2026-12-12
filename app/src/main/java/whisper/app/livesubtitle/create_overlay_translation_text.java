@@ -67,6 +67,7 @@ public class create_overlay_translation_text extends Service {
 
     private static boolean bilingual = true;
     private static boolean autoFollow = true;
+    private static volatile long sessionId;
     private static final SubtitleHistory HISTORY = new SubtitleHistory();
     private static final int MAX_ITEMS = 60;
     public static final String KEY_FONT_SIZE = "overlay_font_size"; // 0=小, 1=标准, 2=大
@@ -507,11 +508,22 @@ public class create_overlay_translation_text extends Service {
         });
     }
 
-    public static long createPendingSubtitle(String source) {
+    static long beginSession() {
+        sessionId++;
+        LLMTranslate.beginSession();
+        clearSubtitles();
+        return sessionId;
+    }
+
+    static boolean current(long id) { return id == sessionId; }
+
+    static long createPendingSubtitle(long session, String source) {
         final long id = NEXT_SUBTITLE_ID.getAndIncrement();
         final String src = source == null ? "" : source;
         new Handler(Looper.getMainLooper()).post(() -> {
+            if (!current(session)) return;
             HISTORY.add(id, src);
+            if (instance == null) return;
             ensureWindow();
             if (overlay_subtitle_list == null || overlay_subtitle_container == null) return;
             if (overlay_placeholder != null && overlay_placeholder.getVisibility() != View.GONE) {
@@ -560,7 +572,7 @@ public class create_overlay_translation_text extends Service {
                         dstView.setTextColor(context.getColor(
                                 isLatest ? R.color.subtitle_dst_latest : R.color.subtitle_dst_history));
                     }
-                    scrollOrShowPill();
+                    if (isLatest) scrollOrShowPill();
                     return;
                 }
             }
@@ -630,7 +642,7 @@ public class create_overlay_translation_text extends Service {
     }
 
     public static void clearSubtitles() {
-        new Handler(Looper.getMainLooper()).post(() -> {
+        Runnable clear = () -> {
             HISTORY.clear();
             if (overlay_subtitle_list != null) {
                 overlay_subtitle_list.removeAllViews();
@@ -642,7 +654,9 @@ public class create_overlay_translation_text extends Service {
             autoFollow = true;
             if (overlay_scroll_bottom != null) overlay_scroll_bottom.setVisibility(View.GONE);
             refreshPauseStateInternal();
-        });
+        };
+        if (Looper.myLooper() == Looper.getMainLooper()) clear.run();
+        else new Handler(Looper.getMainLooper()).post(clear);
     }
 
     public static void setSubtitlesVisible(boolean visible) {
