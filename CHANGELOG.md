@@ -4,6 +4,20 @@ All notable changes to **LiveWhisper** (`main`) and **CB's Whispers** (`thai`) a
 
 ---
 
+## [v1.0.4] - 2026-12-12
+### Added
+- `main` / `thai`：高级设置新增智能译文纠错，默认开启。可疑译文由下一可用模型按原文独立重译，最多一次，每分钟最多 4 次，可能产生额外费用。保留 3 线程与最近两句原文，针对 Nemotron 3.5 Bolt 和泰语数字、称谓调整提示（`LLMTranslate.java`、`TranslationQuality.java`、`MainActivity.java`、`dialog_translation_settings.xml`、`strings.xml`）。
+- 增加语音片段、识别排队、推理和字幕返回耗时统计，短连接词有限等待合并（`AudioCaptureService.java`、`SpeechJoiner.java`）。
+
+- `thai`：泰语 Zipformer 断句静音阈值调整为 320 ms，最短语音 220 ms，目标最长语音 5 秒。切换其他语言使用原参数（`AudioCaptureService.java`）。
+
+### Fixed
+- `main` / `thai`：新会话清空历史和翻译上下文，停止后保留在途译文，纠错按原编号更新，不强制滚动旧字幕（`create_overlay_translation_text.java`、`AudioCaptureService.java`）。
+- 修复 Google 自动检测模式将嵌套响应和语言代码显示为字幕的问题（`AudioCaptureService.java`）。
+- 版本升级至 1.0.4（versionCode 5，`app/build.gradle`）。
+
+---
+
 ## [v1.0.3] - 2026-12-11
 ### Fixed
 - `main` / `thai`：字幕窗拖动、缩放与旋转均限制在安全区；移除字幕窗拖到底部关闭的行为（`GlobalOverlay.java`、`create_overlay_translation_text.java`）。
