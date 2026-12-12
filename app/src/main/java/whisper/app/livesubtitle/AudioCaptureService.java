@@ -83,12 +83,12 @@ public class AudioCaptureService extends Service {
     private final Handler main = new Handler(Looper.getMainLooper());
     private long captureSession;
     private String pendingPrefix;
-    private long prefixEnd, prefixDetected;
+    private long prefixEnd, prefixDetected, prefixGap, lastSpeechEnd = -1;
     private final Runnable flushPrefix = () -> {
         if (pendingPrefix != null) {
             String text = pendingPrefix;
             pendingPrefix = null;
-            dispatch(text, prefixDetected);
+            dispatch(text, prefixDetected, prefixGap);
         }
     };
     private String lastAsrText = "";
@@ -293,9 +293,9 @@ public class AudioCaptureService extends Service {
         if (config != null) {
             if ("th".equals(LANGUAGE.SRC)) {
                 // Zipformer only. Keep the Whisper defaults when changing languages.
-                config.getSileroVadModelConfig().setMinSilenceDuration(0.32f);
-                config.getSileroVadModelConfig().setMinSpeechDuration(0.22f);
-                config.getSileroVadModelConfig().setMaxSpeechDuration(5.0f);
+                config.getSileroVadModelConfig().setMinSilenceDuration(0.45f);
+                config.getSileroVadModelConfig().setMinSpeechDuration(0.28f);
+                config.getSileroVadModelConfig().setMaxSpeechDuration(6.0f);
             }
             this.vad = new Vad(getAssets(), config);
         }
@@ -682,21 +682,26 @@ public class AudioCaptureService extends Service {
     private void acceptText(String text, long start, long end, long detected) {
         if (!create_overlay_translation_text.current(captureSession)) return;
         main.removeCallbacks(flushPrefix);
+        long gap = lastSpeechEnd < 0 ? -1 : (start - lastSpeechEnd) * 1000 / sampleRate;
+        lastSpeechEnd = end;
         if (pendingPrefix != null) {
             if (SpeechJoiner.canJoin(text, (start - prefixEnd) * 1000 / sampleRate)) {
                 text = pendingPrefix + " " + text;
+                gap = prefixGap;
+                Log.i(TAG, "joinedPrefix");
                 pendingPrefix = null;
             } else flushPrefix.run();
         }
         if (!serviceStopping && SpeechJoiner.incomplete(text, LANGUAGE.SRC)) {
             pendingPrefix = text;
             prefixEnd = end;
+            prefixGap = gap;
             prefixDetected = detected;
-            main.postDelayed(flushPrefix, SpeechJoiner.WAIT_MS);
-        } else dispatch(text, detected);
+            main.postDelayed(flushPrefix, SpeechJoiner.thai(text) ? 480 : 240);
+        } else dispatch(text, detected, gap);
     }
 
-    private void dispatch(String raw, long detected) {
+    private void dispatch(String raw, long detected, long gap) {
         if (!create_overlay_translation_text.current(captureSession)) return;
         String display = raw.substring(0, 1).toUpperCase() + raw.substring(1);
         if (!serviceStopping) {
@@ -713,7 +718,7 @@ public class AudioCaptureService extends Service {
         long id = create_overlay_translation_text.createPendingSubtitle(captureSession, display);
         String sentence = isChineseDst() ? NameLexicon.apply(getApplicationContext(), display) : display;
         if (LLMTranslate.isEnabled(getApplicationContext())) {
-            LLMTranslate.translateAsync(getApplicationContext(), raw, sentence, LANGUAGE.SRC, LANGUAGE.DST, result -> {
+            LLMTranslate.translateAsync(getApplicationContext(), raw, sentence, LANGUAGE.SRC, LANGUAGE.DST, gap, result -> {
                 if (result == null) translateWithGoogle(id, display, sentence);
                 else {
                     Log.i(TAG, "endToResultMs=" + (SystemClock.elapsedRealtime() - detected));

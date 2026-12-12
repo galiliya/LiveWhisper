@@ -1,6 +1,7 @@
 package whisper.app.livesubtitle;
 
 import android.content.Context;
+import java.util.concurrent.CompletableFuture;
 import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.SystemClock;
@@ -56,10 +57,14 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
     private static final ThreadPoolExecutor TRANSLATE_POOL = new ThreadPoolExecutor(3, 3, 0L,
             TimeUnit.MILLISECONDS, new PriorityBlockingQueue<>());
     private static volatile long session;
+    // Only the immediately following utterance may resolve a dangling phrase.
+    private static CompletableFuture<String> waiting;
+
 
     static void beginSession() {
         synchronized (RECENT_SOURCES) {
             session++;
+            waiting = null;
             RECENT_SOURCES.clear();
         }
     }
@@ -265,22 +270,35 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
         return "";
     }
 
-    static void translateAsync(Context c, String rawSource, String text, String src, String dst,
+    static void translateAsync(Context c, String rawSource, String text, String src, String dst, long gapMs,
                                Callback cb, Callback correction) {
         final long generation = session;
         final long queued = SystemClock.elapsedRealtime();
         final Handler main = new Handler(Looper.getMainLooper());
         SharedPreferences p = prefs(c);
         final List<Profile> profiles = loadProfiles(c);
-        final String glossary = p.getString("llm_glossary", DEFAULT_GLOSSARY).trim();
-        final String source = text == null ? "" : text.trim();
+        boolean thaiChinese = isSimplifiedChinese(dst) && SpeechJoiner.thai(rawSource);
+        String terms = p.getString("llm_glossary", DEFAULT_GLOSSARY).trim();
+        if (thaiChinese) {
+            if (terms.equals(DEFAULT_GLOSSARY)) terms = "บาท=泰铢；ทุ่ม=晚上整点；ค่ะ/ครับ=语气词";
+            terms += NameLexicon.hints(c, rawSource);
+        }
+        final String source = thaiChinese ? SpeechJoiner.forTranslation(rawSource) : text.trim();
+        final String glossary = terms;
+        boolean enabled = p.getBoolean(KEY_CORRECTION, true) && profiles.stream().filter(Profile::isReady).limit(2).count() == 2;
+        CompletableFuture<String> follow = enabled && thaiChinese && SpeechJoiner.incomplete(rawSource, src)
+                ? new CompletableFuture<>() : null;
+        if (follow != null) main.postDelayed(() -> follow.complete(null), 5000);
         final String langPair = (src == null ? "" : src) + "->" + (dst == null ? "" : dst);
         final List<String> contextSnapshot;
         synchronized (RECENT_SOURCES) {
             if (!langPair.equals(lastLangPair)) {
                 RECENT_SOURCES.clear();
+                waiting = null;
                 lastLangPair = langPair;
             }
+            if (waiting != null) waiting.complete(thaiChinese && SpeechJoiner.canJoin(rawSource, gapMs) ? rawSource : null);
+            waiting = follow;
             contextSnapshot = new ArrayList<>(RECENT_SOURCES);
             if (!rawSource.isEmpty()) {
                 RECENT_SOURCES.addLast(rawSource);
@@ -288,7 +306,6 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
             }
         }
 
-        boolean enabled = p.getBoolean(KEY_CORRECTION, true) && profiles.stream().filter(Profile::isReady).limit(2).count() == 2;
         TRANSLATE_POOL.execute(new TranslationTask(false, () -> {
             Log.i(TAG, "translationQueueMs=" + (SystemClock.elapsedRealtime() - queued));
             int attempts = 0;
@@ -307,32 +324,21 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
                 if (grade != TranslationQuality.Grade.UNREADABLE) {
                     main.post(() -> { if (generation == session) cb.onResult(first); });
                 }
-                if (grade == TranslationQuality.Grade.OK) return;
-                // Only the next distinct, ready model may retry. Never feed it the first answer.
-                if (attempts < 3 && next(profiles, i, prof) >= 0 && BUDGET.reserve()) {
-                    final int index = i;
-                    TRANSLATE_POOL.execute(new TranslationTask(true, () -> {
-                        try {
-                            long now = SystemClock.elapsedRealtime();
-                            int target = next(profiles, index, prof);
-                            if (generation != session) return;
-                            if (now - queued > 8000 || target < 0 || !BUDGET.start(now)) {
-                                if (grade == TranslationQuality.Grade.UNREADABLE) main.post(() -> correction.onResult(null));
-                                return;
-                            }
-                            String second = request(profiles.get(target), target, glossary, source, src, dst, contextSnapshot, true);
-                            if (TranslationQuality.grade(rawSource, second, isSimplifiedChinese(dst)) == TranslationQuality.Grade.OK) {
-                                main.post(() -> { if (generation == session) correction.onResult(second); });
-                                return;
-                            }
-                        } finally {
-                            BUDGET.release();
-                            // A failed correction must never replace readable text or start another API call.
-                        }
-                        if (grade == TranslationQuality.Grade.UNREADABLE) main.post(() -> correction.onResult(null));
-                    }));
-                } else if (grade == TranslationQuality.Grade.UNREADABLE) {
-                    main.post(() -> correction.onResult(null));
+                if (grade == TranslationQuality.Grade.OK && follow == null) return;
+                if (attempts >= 3 || next(profiles, i, prof) < 0) {
+                    if (grade == TranslationQuality.Grade.UNREADABLE) main.post(() -> { if (generation == session) correction.onResult(null); });
+                    return;
+                }
+                final int index = i;
+                if (grade == TranslationQuality.Grade.UNREADABLE || (grade == TranslationQuality.Grade.SUSPECT && follow == null)) {
+                    review(profiles, index, generation, queued, glossary, rawSource, source, src, dst,
+                            contextSnapshot, null, grade, main, correction);
+                } else if (follow != null) {
+                    // No pool thread waits for ASR. The first pass was posted before registering this callback.
+                    follow.thenAccept(after -> {
+                        if (after != null || grade == TranslationQuality.Grade.SUSPECT) review(profiles, index, generation, queued, glossary, rawSource, source,
+                                src, dst, contextSnapshot, after, grade, main, correction);
+                    });
                 }
                 return;
             }
@@ -344,6 +350,42 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
                     else correction.onResult(null);
                 }
             });
+        }));
+    }
+
+    private static void review(List<Profile> profiles, int index, long generation, long queued,
+                               String glossary, String raw, String source, String src, String dst,
+                               List<String> context, String after, TranslationQuality.Grade grade,
+                               Handler main, Callback callback) {
+        Runnable failed = () -> {
+            if (grade == TranslationQuality.Grade.UNREADABLE && generation == session) callback.onResult(null);
+        };
+        if (generation != session) return;
+        if (!BUDGET.reserve()) {
+            Log.i(TAG, "review=busy");
+            main.post(failed);
+            return;
+        }
+        TRANSLATE_POOL.execute(new TranslationTask(true, () -> {
+            try {
+                int target = next(profiles, index, profiles.get(index));
+                long now = SystemClock.elapsedRealtime();
+                if (generation != session) return;
+                if (now - queued > 8000 || target < 0 || !BUDGET.start(now)) {
+                    Log.i(TAG, "review=skipped");
+                    main.post(failed);
+                    return;
+                }
+                String input = after == null ? source : source + "\n【后文参考，仅消歧，不翻译】\n" + after;
+                String second = request(profiles.get(target), target, glossary, input, src, dst, context, true);
+                boolean ok = SystemClock.elapsedRealtime() - now <= 4000
+                        && TranslationQuality.grade(raw, second, isSimplifiedChinese(dst)) == TranslationQuality.Grade.OK;
+                Log.i(TAG, "review=" + (ok ? "accepted" : "rejected") + " follow=" + (after != null));
+                if (ok) main.post(() -> { if (generation == session) callback.onResult(second); });
+                else main.post(failed);
+            } finally {
+                BUDGET.release();
+            }
         }));
     }
 
@@ -489,14 +531,14 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
     }
 
     private static String buildSystemPrompt(String src, String dst, String glossary) {
-        boolean isThaiSrc = src == null || src.isEmpty() || "th".equalsIgnoreCase(src);
+        boolean isThaiSrc = "th".equalsIgnoreCase(src);
         if (isThaiSrc && isSimplifiedChinese(dst)) {
             String p =
                     "你是泰语直播字幕翻译。把主播说的泰语翻译成自然、口语化的简体中文。\n" +
                     "要求：\n" +
                     "- 只翻译【当前句】，绝对不要把【上文参考】的内容混进译文，不要续写或编造剧情；不确定时宁可简洁直白；\n" +
                     "- 保留数字、价格、货币、商品名、人名；\n" +
-                    "- 原文中的拉丁字母词（如 bank、copter）是英文人名/品牌/术语，必须原样保留，不要翻译成中文；\n" +
+                    "- 人名参考有歧义，按上下文判断，普通词按本义翻译，仅保留确认的英文人名、品牌、术语；\n" +
                     "- 形如 bank哥、copter弟 的片段是“英文人名+中文称谓”，整块原样保留，不要改写，不要重复加哥/弟，也不要把英文名翻成中文；\n" +
                     "- 英文名的大小写按原文保留（原文 bank 就不要写成 Bank）；\n" +
                     "- 泰语 ทุ่ม 表示晚上整点（สองทุ่ม=20:00、สามทุ่ม=21:00），不要译成“第二集/第三集”；\n" +
@@ -536,13 +578,21 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
         try {
             JSONArray messages = new JSONArray();
 
-            String systemPrompt = buildSystemPrompt(src, dst, glossary);
+            boolean thaiInput = SpeechJoiner.thai(text);
+            String systemPrompt = buildSystemPrompt(thaiInput ? "th" : src, dst, glossary);
             if (isSimplifiedChinese(dst)) {
                 systemPrompt += "\n短句短译。上文只用于消歧，禁止添加称呼、评价或人物关系。";
-                if ("th".equalsIgnoreCase(src)) systemPrompt += "\n语气词融入中文，称谓按语境处理。泰文数字转阿拉伯数字，อีพี๑๗=第17集，๓ชั่วโมง=3小时。";
+                if (thaiInput) {
+                    systemPrompt += "\n泰语多人聊天：按话题理解省略和玩笑，保留疑问语气。พี่ 不必总译哥哥。未说完可用省略号，别补剧情。"
+                            + "\n根据语境选义，例如聊谁没到时 ตอนนี้ขาด→现在还少……；惊叹 ตายแล้ว→天啊；มีตังค์→有钱；"
+                            + "调侃 มีปากมีเสียง→会顶嘴了；ขำไม่ไหว→笑死了；ไปแล้วเหรอ→走了吗？จริงดิ→真的假的？"
+                            + "\n泰文数字转阿拉伯数字，อีพี๑๗=第17集，๓ชั่วโมง=3小时。";
+                    if (model.toLowerCase(Locale.ROOT).startsWith("glm-"))
+                        systemPrompt += "\n承接上文指代，口语意译，保留残句，不能凭空加入时间、人名或亲属关系。";
+                }
                 if ("nvidia/nemotron-3.5-bolt-e4b".equalsIgnoreCase(model))
-                    systemPrompt += "\n正文完整译成中文，不残留泰文或拼音式音译。仅保留必要的英文姓名、品牌及缩写。禁止输出推理。";
-                if (correction) systemPrompt += "\n独立核对数值和单位，完整翻译当前句，检查并消除未翻译的外语正文。";
+                    systemPrompt += "\n正文完整译成中文，不残留泰文或拼音式音译。仅保留必要的英文姓名、品牌及缩写。问候用中文，勿重复译文。禁止输出推理。";
+                if (correction) systemPrompt += "\n独立核对口语含义、数字和单位。只翻译当前句，后文仅供消歧，禁止译出后文或重复上文。";
             } else {
                 systemPrompt += "\nKeep short phrases short. Never invent relationships, opinions or titles.";
                 if (correction) systemPrompt += " Double-check quantities and translate the entire current utterance.";
@@ -570,7 +620,7 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
                 }
                 userContent = sb.toString();
             } else {
-                userContent = text;
+                userContent = isSimplifiedChinese(dst) ? "【当前句】\n" + text : text;
             }
 
             JSONObject user = new JSONObject();
@@ -590,8 +640,8 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
 
             conn = (HttpURLConnection) new URL(urlStr).openConnection();
             conn.setRequestMethod("POST");
-            conn.setConnectTimeout(3500);
-            conn.setReadTimeout(6500);
+            conn.setConnectTimeout(correction ? 1200 : 3500);
+            conn.setReadTimeout(correction ? 2800 : 6500);
             conn.setDoOutput(true);
             conn.setRequestProperty("Authorization", "Bearer " + key);
             conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");

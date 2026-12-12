@@ -84,7 +84,25 @@ public final class NameLexicon {
         return value == null || value.trim().isEmpty() ? DEFAULT : value;
     }
 
-    /** Rewrite Thai transcript before translation. */
+    /** Match longest phrases first, without destroying ambiguous words in the ASR transcript. */
+    static String hints(Context c, String text) {
+        boolean[] used = new boolean[text.length()];
+        java.util.Set<String> hits = new java.util.LinkedHashSet<>();
+        for (Rule rule : rules(c)) {
+            Matcher m = rule.pattern.matcher(text);
+            while (m.find() && hits.size() < 12) {
+                int start = m.start(), end = m.end();
+                int i = start;
+                while (i < end && !used[i]) i++;
+                if (i != end) continue;
+                java.util.Arrays.fill(used, start, end, true);
+                hits.add(m.group() + "=" + rule.replacement);
+            }
+        }
+        return hits.isEmpty() ? "" : "\n人名及词义参考（仅在符合语境时使用）：" + String.join("；", hits);
+    }
+
+    /** Rewrite Thai transcript for the non-LLM fallback. */
     public static String apply(Context c, String text) {
         if (text == null || text.isEmpty()) return text;
         String out = text;
