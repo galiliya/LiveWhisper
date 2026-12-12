@@ -4,6 +4,14 @@ All notable changes to **LiveWhisper** (`main`) and **CB's Whispers** (`thai`) a
 
 ---
 
+## [v1.0.5] - 2026-12-12
+### Changed
+- `main` / `thai`：优化泰语直播口语、问句、称谓和未完句的翻译提示，区分 GLM 与 NVIDIA。泰语版保留原文，按句提供词典参考（`LLMTranslate.java`、`NameLexicon.java`）。
+- 泰语断句采用 450 ms 静音、280 ms 最短语音和 6 秒目标时长，短连接词最多等 480 ms。对相邻未完句允许下一模型结合后文独立复核，仍限每句一次、每分钟四次，可能增加 API 用量（`AudioCaptureService.java`、`SpeechJoiner.java`）。
+- 增加英中文混杂、长片段重复、口语直译与数量异常检测，记录复核结果，补充回归测试（`TranslationQuality.java`、`TranslationQualityTest.java`）。升级到 1.0.5（versionCode 6，`app/build.gradle`）。
+
+---
+
 ## [v1.0.4] - 2026-12-12
 ### Added
 - `main` / `thai`：高级设置新增智能译文纠错，默认开启。可疑译文由下一可用模型按原文独立重译，最多一次，每分钟最多 4 次，可能产生额外费用。保留 3 线程与最近两句原文，针对 Nemotron 3.5 Bolt 和泰语数字、称谓调整提示（`LLMTranslate.java`、`TranslationQuality.java`、`MainActivity.java`、`dialog_translation_settings.xml`、`strings.xml`）。

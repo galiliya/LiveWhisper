@@ -39,6 +39,33 @@ public class TranslationQualityTest {
         q.add(retry); q.add(b); q.add(a);
         assertSame(a,q.remove()); assertSame(b,q.remove()); assertSame(retry,q.remove());
     }
+    @Test public void liveChatErrorsTriggerReview() {
+        assertEquals(SUSPECT, grade("สวัสดีครับพี่แบงค์", "hello bank哥 hello hello hello", true));
+        assertEquals(SUSPECT, grade("มีปากมีเสียง", "有嘴有声音", true));
+        assertEquals(SUSPECT, grade("มีตังค์", "有坦克", true));
+        assertEquals(SUSPECT, grade("ไปแล้วเหรอ", "已经过去了", true));
+        assertEquals(SUSPECT, grade("ตอนนี้ขาด", "现在缺货", true));
+        assertEquals(SUSPECT, grade("จ่ายค่าเน็ต", "哥哥给我付网费，哥哥给我付网费", true));
+        assertEquals(SUSPECT, grade("๒๐๐บาท", "泰铢", true));
+        assertEquals(UNREADABLE, grade("สวัสดี", "<think>data", true));
+        assertEquals(OK, grade("ไปแล้วเหรอ", "走了吗？", true));
+        assertEquals(OK, grade("พี่แบงค์", "bank哥", true));
+        assertEquals(OK, grade("รถถัง", "坦克", true));
+    }
+    @Test public void incompleteThaiOnlyJoinsNearbySpeech() {
+        assertTrue(SpeechJoiner.incomplete("ตอนนี้ขาด", "auto"));
+        assertTrue(SpeechJoiner.incomplete("ก็คือ", "th"));
+        assertFalse(SpeechJoiner.incomplete("สวัสดีครับ", "th"));
+        assertFalse(SpeechJoiner.canJoin("ไม่เป็นไร", 300));
+        assertFalse(SpeechJoiner.canJoin("ใช่ครับ", 200));
+        assertFalse(SpeechJoiner.canJoin("กาย", 651));
+        assertTrue(SpeechJoiner.canJoin("กาย", 500));
+    }
+    @Test public void preserveEmphasisAndLimitLongLoops() {
+        String phrase = "เขาไม่อยู่แล้ว";
+        assertEquals(phrase + phrase, SpeechJoiner.forTranslation(phrase + phrase + phrase));
+        assertEquals("ไม่ไม่ไม่", SpeechJoiner.forTranslation("ไม่ไม่ไม่"));
+    }
     @Test public void standaloneRepliesAreImmediate() {
         assertTrue(SpeechJoiner.incomplete("เพราะว่า", "th"));
         assertFalse(SpeechJoiner.incomplete("ใช่", "th"));
