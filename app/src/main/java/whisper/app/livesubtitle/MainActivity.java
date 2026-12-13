@@ -1136,6 +1136,12 @@ public class MainActivity extends AppCompatActivity {
             });
         }
 
+        Spinner scene = view.findViewById(R.id.spinner_thai_scene);
+        scene.setAdapter(new ArrayAdapter<>(this, R.layout.spinner_textview_align,
+                getResources().getStringArray(R.array.thai_scenes)));
+        scene.setSelection(p.getInt(ThaiScene.MODE, ThaiScene.AUTO));
+        SwitchCompat dual = view.findViewById(R.id.switch_thai_dual);
+        dual.setChecked(p.getBoolean(ThaiScene.DUAL, false));
         SwitchCompat correction = view.findViewById(R.id.switch_translation_correction);
         correction.setChecked(p.getBoolean(LLMTranslate.KEY_CORRECTION, true));
         swEnabled.setChecked(p.getBoolean("llm_enabled", false));
@@ -1431,6 +1437,8 @@ public class MainActivity extends AppCompatActivity {
                     CloudAsr.resetCooldown();
                     p.edit()
                             .putBoolean("llm_enabled", swEnabled.isChecked())
+                            .putInt(ThaiScene.MODE, scene.getSelectedItemPosition())
+                            .putBoolean(ThaiScene.DUAL, dual.isChecked())
                             .putBoolean(LLMTranslate.KEY_CORRECTION, correction.isChecked())
                             .putBoolean(CloudAsr.KEY_ENABLED, swCloudAsr.isChecked())
                             .putString(CloudAsr.KEY_PROVIDER, selectedAsrProvider[0])

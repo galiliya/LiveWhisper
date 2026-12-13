@@ -55,6 +55,20 @@ final class TranslationQuality {
     }
 
     static boolean suspiciousThai(String source, String text) {
+        source = ThaiScene.lookup(source);
+        if (source.contains("ร้องข้ามกำแพง") && text.matches(".*(?:隔墙|隔着墙|翻墙|跨墙).*[喊叫唱].*")) return true;
+        if (source.contains("ของผม") && source.contains("ของพี่") && text.matches(".*我的[^，。！？,]{0,5}是[^，。！？,]{1,14}的[，。！？,]?.*")
+                && !text.matches(".*[，,。].{1,15}的是.+")) return true;
+        if (text.matches(".*(?:爸爸|妈妈|爷爷|奶奶|姨妈|阿姨|叔叔).*")
+                && !source.matches(".*(?:พ่อ|แม่|ป๊า|ม๊า|ปู่|ย่า|ตา|ยาย|ป้า|น้า|ลุง|อา|มัมหมี).*")) return true;
+        if (source.contains("นอน") && source.contains("แก้ว") && !source.contains("ชั่วโมง")
+                && text.contains("小时") && !text.contains("杯")) return true;
+        if (text.matches(".*(?:睡|走|等)了?[一二三四五六七八九十0-9]+杯.*") && !source.contains("แก้ว")) return true;
+        if (text.matches("[斯泰洛奥蒂奇亚拉克尔卡尼塔纳雷塞巴米特伊德维马安迪沙利]{6,}[。！？]?")
+                && !source.matches(".*(?:ชื่อ|คุณ|พี่|น้อง|[A-Za-z]).*")) return true;
+        if (text.matches(".*[\\p{IsHan}]{1,5}·[\\p{IsHan}]{2,}.*") && !source.matches(".*(?:ชื่อ|คุณ|พี่|น้อง|[A-Za-z]).*")) return true;
+        if (text.matches("(?i).*[a-z]+\\s+(?:is|are|was|the|of)\\s+[a-z]+.*") && !source.matches(".*[A-Za-z].*")) return true;
+        if (source.length() >= 18 && text.matches("(?:因为|但是|我的|他的|就是|然后|所以)[，。…]*")) return true;
         if (text.contains("哥哥哥") || text.contains("弟弟弟")) return true;
         if (source.matches("เดี๋ยวก่อน(?:นะ|ครับ|ค่ะ|ๆ)*") && !text.matches(".*[等慢稍停].*")) return true;
         if (source.length() <= 14 && text.contains("昨天") && !source.contains("เมื่อวาน")) return true;

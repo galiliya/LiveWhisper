@@ -4,6 +4,13 @@ All notable changes to **LiveWhisper** (`main`) and **CB's Whispers** (`thai`) a
 
 ---
 
+## [v1.2.0] - 2026-12-13
+### Changed
+- `thai`：翻译高级设置新增自动、单人直播、多人直播、影视剧场景，按原文匹配节目、粉圈和礼物术语，兼容模型分解形式的泰文元音，区分并列归属，取消默认多人假设（`ThaiScene.java`、`MainActivity.java`、`dialog_translation_settings.xml`、`strings.xml`）。
+- 扩展归属、亲属、量词、混杂英文和残句检查。可疑译文先显示，可用紧邻后句原文异步复核，沿用三线程与每分钟四次上限（`TranslationQuality.java`、`LLMTranslate.java`）。
+- 按称呼、连接词和未完成的英文片段短暂等待，保留独立回答和问句（`SpeechJoiner.java`、`AudioCaptureService.java`）。
+- 新增本地识别候选选择、单句重译对比。可选 Whisper Tiny 英文候选实验默认关闭，不自动覆盖字幕（`SubtitleHistory.java`、`SubtitleReview.java`）。补充 `ThaiSceneTest.java`，`app/build.gradle` 升至 1.2.0（versionCode 13）。
+
 ## [v1.1.1] - 2026-12-13
 ### Fixed
 - `thai`：单句菜单增加「指定人名重译」，从词典选择这句确认听到的名字。只作用于本次翻译，保留原始识别文字，不写入实时上下文（`SubtitleReview.java`、`NameLexicon.java`、`LLMTranslate.java`）。

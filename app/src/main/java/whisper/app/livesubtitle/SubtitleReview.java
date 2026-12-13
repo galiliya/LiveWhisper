@@ -119,6 +119,7 @@ final class SubtitleReview {
         boolean ready = e.clip != null && e.clip.ready();
         List<String> actions = new ArrayList<>();
         if (ready) actions.add("精听重译");
+        if (ready) actions.add("查看识别候选");
         actions.add("仅重新翻译");
         String[] names = NameLexicon.names(NameLexicon.raw(c));
         if (names.length > 0 && "th".equals(e.src)) actions.add("指定人名重译");
@@ -140,6 +141,7 @@ final class SubtitleReview {
                                     .setItems(names, (pick, index) -> run(c, e, false, false, names[index]))
                                     .setNegativeButton("取消", null));
                             break;
+                        case "查看识别候选": candidates(c, e); break;
                         case "听原声": run(c, e, true, true, ""); break;
                         default: run(c, e, actions.get(i).equals("精听重译"), false, "");
                     }
@@ -161,6 +163,9 @@ final class SubtitleReview {
         refresh();
     }
     private static void run(Context c, SubtitleHistory.Entry e, boolean listen, boolean play, String name) {
+        run(c, e, listen, play, name, e.source);
+    }
+    private static void run(Context c, SubtitleHistory.Entry e, boolean listen, boolean play, String name, String current) {
         if (HISTORY.get(e.id) != e) return;
         List<String> before = HISTORY.context(e, false), after = HISTORY.context(e, true);
         if (!name.isEmpty() && LLMTranslate.isSimplifiedChinese(e.dst)
@@ -173,7 +178,6 @@ final class SubtitleReview {
             Toast.makeText(c, "请先配置大模型翻译", Toast.LENGTH_SHORT).show();
             return;
         }
-        String current = e.source;
         Context app = c.getApplicationContext();
         show(c, panel(c).setTitle(play ? "正在回放原声" : listen ? "正在精听重译" : "正在重新翻译")
                 .setMessage(play ? e.text() : "参考前 " + before.size() + " 句、后 " + after.size() + " 句原文，仅发送文字。")
@@ -223,6 +227,67 @@ final class SubtitleReview {
                     e.choose(source, translated);
                     changed(e);
                 }));
+    }
+    private static long nextTiny;
+    static void tryEnglish(Context c, long id) {
+        // The history insertion was posted by createPendingSubtitle immediately before this call.
+        MAIN.post(() -> {
+            SubtitleHistory.Entry e = HISTORY.get(id);
+            long now = android.os.SystemClock.elapsedRealtime();
+            if (e == null || e.clip == null || !e.clip.ready() || now < nextTiny
+                    || e.clip.offset - e.clip.onset < 12000 || e.clip.offset - e.clip.onset > 128000) return;
+            nextTiny = now + 15000;
+            int ticket = generation;
+            WORKER.execute(() -> {
+                if (ticket != generation || !e.clip.ready() || android.os.SystemClock.elapsedRealtime() - now > 1500) return;
+                try {
+                    short[] pcm = e.clip.read();
+                    float[] samples = new float[pcm.length];
+                    for (int i = 0; i < pcm.length; i++) samples[i] = pcm[i] / 32768f;
+                    OfflineRecognizer recognizer = AudioCaptureService.newRecognizer(c, "en", true);
+                    try {
+                        if (ticket != generation || !e.clip.ready()) return;
+                        OfflineStream stream = recognizer.createStream();
+                        try {
+                            stream.acceptWaveform(AudioCaptureService.prepareSamplesForAsr(samples), 16000);
+                            recognizer.decode(stream);
+                            String candidate = AudioCaptureService.cleanText(recognizer.getResult(stream).getText()).trim();
+                            boolean valid = ThaiScene.validEnglish(candidate);
+                            Log.i("SubtitleReview", "tinyMs=" + (android.os.SystemClock.elapsedRealtime()-now) + " valid=" + valid);
+                            if (valid) MAIN.post(() -> {
+                                if (ticket == generation && HISTORY.get(id) == e && e.clip.ready()
+                                        && LLMTranslate.prefs(c).getBoolean(ThaiScene.DUAL, false)) e.english = candidate;
+                            });
+                        } finally { stream.release(); }
+                    } finally { recognizer.release(); }
+                } catch (Exception ex) { Log.w("SubtitleReview", "tinyFailure=" + ex.getClass().getSimpleName()); }
+            });
+        });
+    }
+
+    private static void candidates(Context c, SubtitleHistory.Entry e) {
+        show(c, panel(c).setTitle("正在本地识别")
+                .setNegativeButton("取消", (d,w) -> generation++).setOnCancelListener(d -> generation++));
+        int ticket = ++generation;
+        Context app = c.getApplicationContext();
+        WORKER.execute(() -> {
+            List<String> choices = new ArrayList<>();
+            choices.add(e.raw);
+            try { if (ticket == generation) recognize(app, e, choices, ticket); }
+            catch (Exception ex) { Log.w("SubtitleReview", "localFailure=" + ex.getClass().getSimpleName()); }
+            MAIN.post(() -> {
+                if (ticket != generation || HISTORY.get(e.id) != e || dialog == null) return;
+                List<String> labels = new ArrayList<>();
+                for (String s : choices) labels.add((s.equals(e.raw) ? "原始识别" : "扩大范围") + "\n" + s);
+                if (e.english != null && LLMTranslate.prefs(c).getBoolean(ThaiScene.DUAL, false)) {
+                    labels.add("Whisper Tiny · 英文实验\n" + e.english);
+                    choices.add(e.english);
+                }
+                show(c, panel(c).setTitle("选择原文重译 · 可保留当前字幕")
+                        .setItems(labels.toArray(new String[0]), (d,i) -> run(c, e, false, false, "", choices.get(i)))
+                        .setNegativeButton("取消", null));
+            });
+        });
     }
     private static void recognize(Context c, SubtitleHistory.Entry e, List<String> choices, int ticket) throws Exception {
         short[] pcm = e.clip.read();

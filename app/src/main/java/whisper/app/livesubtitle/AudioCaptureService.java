@@ -84,6 +84,7 @@ public class AudioCaptureService extends Service {
     private long captureSession;
     private String pendingPrefix;
     private ReviewAudio.Clip prefixClip;
+    private volatile long latestOnset = -1;
     private long prefixEnd, prefixDetected, prefixGap, lastSpeechEnd = -1;
     private final Runnable flushPrefix = () -> {
         if (pendingPrefix != null) {
@@ -675,6 +676,7 @@ public class AudioCaptureService extends Service {
             vad.pop();
             long queued = SystemClock.elapsedRealtime();
             long onset = vadOffset + segment.getStart();
+            latestOnset = onset;
             long end = onset + segment.getSamples().length;
             ReviewAudio.Clip clip = range == null ? null : range.clip(onset, end);
             float[] audio = window == null ? segment.getSamples() : window.extend(onset, segment.getSamples());
@@ -708,23 +710,33 @@ public class AudioCaptureService extends Service {
         main.removeCallbacks(flushPrefix);
         long gap = lastSpeechEnd < 0 ? -1 : (start - lastSpeechEnd) * 1000 / sampleRate;
         lastSpeechEnd = end;
+        boolean joined = false;
         if (pendingPrefix != null) {
             if (SpeechJoiner.canJoin(text, (start - prefixEnd) * 1000 / sampleRate)) {
                 text = pendingPrefix + " " + text;
                 gap = prefixGap;
                 clip = prefixClip == null || clip == null || prefixClip.store != clip.store ? null
                         : new ReviewAudio.Clip(clip.store, prefixClip.start, clip.end, prefixClip.onset, clip.offset);
+                joined = true;
                 Log.i(TAG, "joinedPrefix");
                 pendingPrefix = null;
             } else flushPrefix.run();
         }
-        if (!serviceStopping && SpeechJoiner.incomplete(text, LANGUAGE.SRC)) {
+        int delay = SpeechJoiner.delay(text, LANGUAGE.SRC);
+        if (!joined && !serviceStopping && delay > 0) {
             pendingPrefix = text;
             prefixClip = clip;
             prefixEnd = end;
             prefixGap = gap;
             prefixDetected = detected;
-            main.postDelayed(flushPrefix, SpeechJoiner.thai(text) ? 480 : 240);
+            // Allow a short grace period only when the next adjacent clip is already decoding.
+            main.postDelayed(() -> {
+                if (pendingPrefix == null || prefixEnd != end || prefixDetected != detected) return;
+                long next = latestOnset;
+                if (next >= end && next - end <= sampleRate * 650 / 1000 && delay < 600)
+                    main.postDelayed(flushPrefix, 600 - delay);
+                else flushPrefix.run();
+            }, delay);
         } else dispatch(text, detected, gap, clip);
     }
 
@@ -745,7 +757,7 @@ public class AudioCaptureService extends Service {
         long id = create_overlay_translation_text.createPendingSubtitle(captureSession, display, clip);
         String sentence = isChineseDst() ? NameLexicon.apply(getApplicationContext(), display) : display;
         if (LLMTranslate.isEnabled(getApplicationContext())) {
-            LLMTranslate.translateAsync(getApplicationContext(), raw, sentence, LANGUAGE.SRC, LANGUAGE.DST, gap, result -> {
+            LLMTranslate.translateAsync(getApplicationContext(), raw, sentence, LANGUAGE.SRC, LANGUAGE.DST, gap, id, result -> {
                 if (result == null) translateWithGoogle(id, display, sentence);
                 else {
                     Log.i(TAG, "endToResultMs=" + (SystemClock.elapsedRealtime() - detected));

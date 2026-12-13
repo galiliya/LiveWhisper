@@ -88,5 +88,14 @@
     <string name="subtitle_saved">已保存至 Downloads/%1$s</string>
     <string name="subtitle_save_failed">字幕保存失败，请检查可用空间后重试</string>
     <string name="settings_correction">智能译文纠错</string>
-    <string name="settings_correction_desc">异常时将原文和最近两句原文发送给下一可用模型，可能产生额外费用。需配置至少两个模型。</string>
+    <string name="settings_correction_desc">可疑字幕可参考前两句及紧邻后一句原文，由下一可用模型复核。每分钟最多 4 次，可能额外计费。需配置两个不同模型。</string>
+    <string name="thai_scene">泰语翻译场景</string>
+    <string-array name="thai_scenes">
+        <item>自动（根据原文判断）</item>
+        <item>单人直播</item>
+        <item>多人直播</item>
+        <item>影视剧 / 综艺</item>
+    </string-array>
+    <string name="thai_dual">泰英双识别（实验）</string>
+    <string name="thai_dual_desc">需开启原声缓存。疑似英文片段用本地 Whisper Tiny 生成候选，可能增加耗电。点字幕查看候选，选中后才发送候选文字重译。</string>
 </resources>

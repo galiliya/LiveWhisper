@@ -504,6 +504,18 @@
                     android:paddingEnd="14dp"
                     android:paddingBottom="10dp">
 
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/thai_scene"
+                        android:textColor="@color/text_primary" />
+                    <Spinner
+                        android:id="@+id/spinner_thai_scene"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:minHeight="48dp"
+                        android:contentDescription="@string/thai_scene" />
+
                     <androidx.appcompat.widget.SwitchCompat
                         android:id="@+id/switch_translation_correction"
                         android:layout_width="match_parent"
@@ -519,6 +531,24 @@
                         android:layout_height="wrap_content"
                         android:layout_marginBottom="14dp"
                         android:text="@string/settings_correction_desc"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="12sp" />
+
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/switch_thai_dual"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:minHeight="48dp"
+                        android:text="@string/thai_dual"
+                        android:textColor="@color/text_primary"
+                        app:thumbTint="@color/text_on_accent"
+                        app:trackTint="@color/switch_track_tint" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginBottom="14dp"
+                        android:text="@string/thai_dual_desc"
                         android:textColor="@color/text_secondary"
                         android:textSize="12sp" />
 

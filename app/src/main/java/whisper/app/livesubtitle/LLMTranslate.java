@@ -277,7 +277,7 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
         return "";
     }
 
-    static void translateAsync(Context c, String rawSource, String text, String src, String dst, long gapMs,
+    static void translateAsync(Context c, String rawSource, String text, String src, String dst, long gapMs, long subtitleId,
                                Callback cb, Callback correction) {
         final long generation = session;
         final TranslationDiagnostics stats = diagnostics;
@@ -294,9 +294,9 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
                 terms += "\n自我介绍时 แบงค์อาทิตย์ 指 Bank Artit，作为完整人名。";
         }
         final String source = thaiChinese ? SpeechJoiner.forTranslation(rawSource) : text.trim();
-        final String glossary = terms;
+        boolean unfinished = SpeechJoiner.incomplete(rawSource, src);
         boolean enabled = p.getBoolean(KEY_CORRECTION, true) && profiles.stream().filter(Profile::isReady).limit(2).count() == 2;
-        CompletableFuture<String> follow = enabled && thaiChinese && SpeechJoiner.incomplete(rawSource, src)
+        CompletableFuture<String> follow = enabled && thaiChinese
                 ? new CompletableFuture<>() : null;
         if (follow != null) main.postDelayed(() -> follow.complete(null), 5000);
         final String langPair = (src == null ? "" : src) + "->" + (dst == null ? "" : dst);
@@ -316,6 +316,14 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
             }
         }
 
+        if (thaiChinese) {
+            int mode = ThaiScene.resolve(p.getInt(ThaiScene.MODE, ThaiScene.AUTO), rawSource, contextSnapshot);
+            Log.i(TAG, "scene=" + mode);
+            terms += ThaiScene.hints(mode, rawSource, contextSnapshot);
+            if ("th".equals(src) && p.getBoolean(ThaiScene.DUAL, false) && ThaiScene.mixed(rawSource, contextSnapshot))
+                SubtitleReview.tryEnglish(c, subtitleId);
+        }
+        final String glossary = terms;
         TRANSLATE_POOL.execute(new TranslationTask(false, () -> {
             Log.i(TAG, "translationQueueMs=" + (SystemClock.elapsedRealtime() - queued));
             int attempts = 0;
@@ -341,7 +349,7 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
                 if (grade != TranslationQuality.Grade.UNREADABLE) {
                     main.post(() -> { if (generation == session) cb.onResult(first); });
                 }
-                if (grade == TranslationQuality.Grade.OK && follow == null) return;
+                if (grade == TranslationQuality.Grade.OK && (!unfinished || follow == null)) return;
                 if (attempts >= 3 || next(profiles, i, prof) < 0) {
                     if (grade == TranslationQuality.Grade.UNREADABLE) main.post(() -> { if (generation == session) correction.onResult(null); });
                     return;
@@ -603,12 +611,15 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
         String source = candidates.get(0);
         String terms = prefs(context).getString("llm_glossary", DEFAULT_GLOSSARY);
         if (DEFAULT_GLOSSARY.equals(terms)) terms = "";
-        if (isSimplifiedChinese(entry.dst)) terms += NameLexicon.hints(context, source);
+        if (isSimplifiedChinese(entry.dst)) {
+            terms += NameLexicon.hints(context, source);
+            if (SpeechJoiner.thai(source)) terms += ThaiScene.hints(prefs(context).getInt(ThaiScene.MODE, 0), source, before);
+        }
         JSONObject input = new JSONObject().put("上文参考", new JSONArray(before))
                 .put("当前句候选", new JSONArray(candidates)).put("后文参考", new JSONArray(after));
         if (!name.isEmpty()) input.put("用户确认的人名", name);
         CallResult result = translateSync(profile.baseUrl, profile.model, profile.apiKey, terms,
-                source, entry.src, entry.dst, before, false, input);
+                source, source.matches("[A-Za-z ,.!?'’-]+") ? "en" : entry.src, entry.dst, before, false, input);
         Log.i(TAG, "manualReview HTTP=" + result.httpCode + " candidates=" + candidates.size()
                 + " before=" + before.size() + " after=" + after.size() + result.metrics);
         if (result.text == null) return null;
@@ -644,10 +655,10 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
             ThaiMediaTerms media = isSimplifiedChinese(dst) ? new ThaiMediaTerms(current, contextLines) : null;
             if (media != null) {
                 systemPrompt += media.hints;
-                text = media.translationInput + text.substring(current.length());
+                text = ThaiScene.separateOwners(media.translationInput) + text.substring(current.length());
                 systemPrompt += "\n短句短译。上文只用于消歧，禁止添加称呼、评价或人物关系。";
                 if (thaiInput) {
-                    systemPrompt += "\n泰语多人聊天，按话题理解省略和玩笑，保留疑问语气。พี่ 不必总译哥哥。未说完用省略号，勿补全。"
+                    systemPrompt += "\n按话题理解省略和玩笑，保留疑问语气。พี่ 不必总译哥哥。未说完用省略号，勿补全。"
                             + "同一人的重复称呼可合并。只使用当前句出现的人名，不能从上文添加人物。泰文数字转阿拉伯数字。";
                     systemPrompt += "\n" + TranslationQuality.thaiHints(current);
                     if (current.contains("ตอนนี้ขาด") && contextLines != null && contextLines.stream().anyMatch(line -> line.contains("ขาดใคร")))

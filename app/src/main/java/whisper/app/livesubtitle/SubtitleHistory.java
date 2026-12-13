@@ -12,6 +12,7 @@ final class SubtitleHistory {
         final String raw, src, dst;
         final ReviewAudio.Clip clip;
         String original = "", source, translation = "";
+        String english;
         boolean edited;
         Entry(long id, String raw, String src, String dst, ReviewAudio.Clip clip) {
             this.id = id;
