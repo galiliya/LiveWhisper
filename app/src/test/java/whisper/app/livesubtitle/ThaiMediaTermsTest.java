@@ -18,6 +18,16 @@ public class ThaiMediaTermsTest {
         assertEquals(TranslationQuality.Grade.OK, TranslationQuality.grade(heard, "还没看第十七集", true, show));
     }
 
+    @Test public void shortHomophoneOnlyInViewingContext() {
+        String s = "ใช่ครับไงไม่ดูอีกทีสิบเจ็ด";
+        ThaiMediaTerms t = new ThaiMediaTerms(s, show);
+        assertEquals("ใช่ครับไงไม่ดูอีพี 17", t.translationInput);
+        assertTrue(t.suspicious("是啊，不看了，十一点十七分了。"));
+        assertEquals(s, new ThaiMediaTerms(s, Collections.emptyList()).translationInput);
+        for (String suffix : new String[]{"ครั้ง", "นาที", "บาท", "โมง"})
+            assertEquals(s + suffix, new ThaiMediaTerms(s + suffix, show).translationInput);
+    }
+
     @Test public void numbers() {
         for (String s : new String[]{"อีพีสิบเจ็ด", "อีพี๑๗", "EP17", "ep. 17", "ตอนที่สิบเจ็ด"})
             assertTrue(s, new ThaiMediaTerms(s, show).hints.contains("第17集"));

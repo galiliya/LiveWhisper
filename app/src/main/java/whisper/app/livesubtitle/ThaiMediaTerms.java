@@ -10,7 +10,7 @@ final class ThaiMediaTerms {
     private static final String UNIT = "(?:หนึ่ง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า)";
     private static final String NUMBER = "([0-9]{1,3}|(?:" + UNIT + "ร้อย)?(?:(?:ยี่|" + UNIT + ")?สิบ)?(?:เอ็ด|" + UNIT + ")?)"
             + "(?![0-9]|[.:][0-9]|สิบ|ร้อย|พัน|หมื่น|แสน|ล้าน|" + UNIT + ")";
-    private static final Pattern TERM = Pattern.compile("(?i)(อีพี|(?<![a-z])ep|ตอนที่|อีกทีวี|ซีซั่น|ซีซัน)\\s*\\.?\\s*" + NUMBER);
+    private static final Pattern TERM = Pattern.compile("(?i)(อีพี|(?<![a-z])ep|ตอนที่|อีกทีวี|อีกที|ซีซั่น|ซีซัน)\\s*\\.?\\s*" + NUMBER);
     private static final Pattern DRAMA = Pattern.compile("ซีรีส์|ซีรีย์|ละคร|อีพี|ตอนที่[0-9๐-๙]|(?i:EP\\.?\\s*[0-9])");
     private static final Pattern OTHER = Pattern.compile("นาฬิกา|โมง|ทุ่ม|ชั่วโมง|นาที|เวลา|บาท|ช่อง|[0-9]|สิบ|ร้อย|" + UNIT);
     private static final Pattern OUTPUT = Pattern.compile("第?([0-9]+|[零一二三四五六七八九十百两]+)(点|小时|集|季)");
@@ -47,6 +47,7 @@ final class ThaiMediaTerms {
     }
 
     final String hints;
+    final String translationInput;
     private final int episode;
 
     ThaiMediaTerms(String source, List<String> previous) {
@@ -55,14 +56,18 @@ final class ThaiMediaTerms {
         StringBuilder h = new StringBuilder();
         Matcher m = TERM.matcher(s);
         int candidate = 0, count = 0;
+        String normalized = source;
         while (m.find()) {
             if (m.group(2).isEmpty()) continue;
-            boolean ambiguous = m.group(1).equals("อีกทีวี");
+            boolean ambiguous = m.group(1).startsWith("อีกที");
             boolean mixed = OTHER.matcher(s.substring(0, m.start()) + s.substring(m.end())).find();
-            if (ambiguous && (!drama || mixed || !s.substring(0, m.start()).trim().endsWith("ดู"))) continue;
+            // อีกที also means “again”. Accept only a narrow viewing phrase with no other unit.
+            if (ambiguous && (!drama || mixed || !s.substring(0, m.start()).trim().endsWith("ไม่ดู")
+                    || !s.substring(m.end()).matches("(?:ครับ|ค่ะ|นะ|เลย|แล้ว|ยัง|[ .!?])*"))) continue;
             if (m.group(1).equals("ตอนที่") && !drama && !s.contains("ดู")) continue;
             int n = number(m.group(2));
             if (n == 0) continue;
+            if (ambiguous) normalized = source.substring(0, m.start()) + "อีพี " + n + source.substring(m.end());
             boolean season = m.group(1).startsWith("ซี");
             h.append(m.group()).append("指第").append(n).append(season ? "季。" : "集。");
             count++;
@@ -76,6 +81,7 @@ final class ThaiMediaTerms {
         if (s.contains("คู่จิ้น")) h.append("คู่จิ้น指粉丝嗑的CP。");
         if (drama && s.contains("ตัวอย่าง")) h.append("剧集ตัวอย่าง可指预告片。");
         if (drama && s.contains("เบื้องหลัง")) h.append("拍摄เบื้องหลัง可指幕后花絮。");
+        translationInput = episode == 0 ? source : normalized;
         hints = h.toString();
     }
 

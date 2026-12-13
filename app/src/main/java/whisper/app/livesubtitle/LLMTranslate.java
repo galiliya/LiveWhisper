@@ -573,6 +573,7 @@ public final class LLMTranslate {
             ThaiMediaTerms media = isSimplifiedChinese(dst) ? new ThaiMediaTerms(current, contextLines) : null;
             if (media != null) {
                 systemPrompt += media.hints;
+                text = media.translationInput + text.substring(current.length());
                 systemPrompt += "\n短句短译。上文只用于消歧，禁止添加称呼、评价或人物关系。";
                 if (thaiInput) {
                     systemPrompt += "\n泰语多人聊天，按话题理解省略和玩笑，保留疑问语气。พี่ 不必总译哥哥。未说完用省略号，勿补全。"

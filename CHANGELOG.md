@@ -6,7 +6,7 @@ All notable changes to **LiveWhisper** (`main`) and **CB's Whispers** (`thai`) a
 
 ## [v1.0.7] - 2026-12-13
 ### Fixed
-- `main` / `thai`：简中翻译按句提示泰语集数、季数和影视词汇。结合看剧语境区分 EP17 的近音误识别与实际时间，保留原始字幕。单一集数误译为同数时间时尝试本地修正，数字冲突沿用有限复核（`ThaiMediaTerms.java`、`LLMTranslate.java`、`TranslationQuality.java`）。
+- `main` / `thai`：简中翻译按句提示泰语集数、季数和影视词汇。结合看剧语境处理 EP17 的两种近音误识别，只规范化翻译输入，保留原始字幕。单一集数误译为同数时间时尝试本地修正，数字冲突沿用有限复核（`ThaiMediaTerms.java`、`LLMTranslate.java`、`TranslationQuality.java`）。
 - 新增集数、时间和混合单位回归测试（`ThaiMediaTermsTest.java`），升级至 1.0.7（versionCode 8，`app/build.gradle`）。
 
 ---
