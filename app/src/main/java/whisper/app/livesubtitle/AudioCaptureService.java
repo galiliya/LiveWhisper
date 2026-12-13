@@ -295,7 +295,7 @@ public class AudioCaptureService extends Service {
                 // Zipformer only. Keep the Whisper defaults when changing languages.
                 config.getSileroVadModelConfig().setMinSilenceDuration(0.45f);
                 config.getSileroVadModelConfig().setMinSpeechDuration(0.28f);
-                config.getSileroVadModelConfig().setMaxSpeechDuration(6.0f);
+                config.getSileroVadModelConfig().setMaxSpeechDuration(CloudAsr.isEnabled(getApplicationContext()) ? 6.0f : 4.8f);
             }
             this.vad = new Vad(getAssets(), config);
         }
@@ -624,6 +624,8 @@ public class AudioCaptureService extends Service {
         }
 
         SpeechJoiner.SpeechLimit limit = "th".equals(LANGUAGE.SRC) ? new SpeechJoiner.SpeechLimit() : null;
+        SpeechWindow window = limit != null && !CloudAsr.isEnabled(getApplicationContext()) ? new SpeechWindow() : null;
+        long vadOffset = 0;
         long totalSamples = 0;
         while (!Thread.currentThread().isInterrupted() && RECOGNIZING_STATUS.IS_RECOGNIZING && !serviceStopping) {
             int ret = record.read(buffer, 0, buffer.length);
@@ -639,39 +641,48 @@ public class AudioCaptureService extends Service {
             }
 
             totalSamples += ret;
+            if (window != null) window.append(samples);
             vad.acceptWaveform(samples);
-            if (limit != null && limit.shouldFlush(vad.isSpeechDetected(), !vad.empty(), ret, sampleRate)) {
+            boolean forced = limit != null && limit.shouldFlush(vad.isSpeechDetected(), !vad.empty(), ret, sampleRate);
+            if (forced) {
                 vad.flush();
                 Log.i(TAG, "continuousSpeechFlush");
             }
-            drainSegments(worker, totalSamples);
+            drainSegments(worker, totalSamples, vadOffset, window);
+            if (forced) {
+                // Flush drains the native buffer but does not clear Silero's active speech state.
+                vad.reset();
+                vadOffset = totalSamples;
+            }
         }
         if ((serviceStopping || !RECOGNIZING_STATUS.IS_RECOGNIZING) && !worker.isShutdown()) {
             vad.flush();
-            drainSegments(worker, totalSamples);
+            drainSegments(worker, totalSamples, vadOffset, window);
         }
         Log.i(TAG, "processSamples finished");
     }
 
-    private void drainSegments(ExecutorService worker, long totalSamples) {
+    private void drainSegments(ExecutorService worker, long totalSamples, long vadOffset, SpeechWindow window) {
         while (!vad.empty() && !worker.isShutdown()) {
             SpeechSegment segment = vad.front();
             vad.pop();
             long queued = SystemClock.elapsedRealtime();
-            long end = segment.getStart() + (long) segment.getSamples().length;
+            long onset = vadOffset + segment.getStart();
+            long end = onset + segment.getSamples().length;
+            float[] audio = window == null ? segment.getSamples() : window.extend(onset, segment.getSamples());
             long tailMs = Math.max(0, totalSamples - end) * 1000 / sampleRate;
             try {
                 worker.execute(() -> {
                     try {
                         long start = SystemClock.elapsedRealtime();
                         if (start - queued > 8000 || !create_overlay_translation_text.current(captureSession)) return;
-                        String text = cleanText(runSecondPass(segment.getSamples())).trim();
+                        String text = cleanText(runSecondPass(segment.getSamples(), audio)).trim();
                         Log.i(TAG, "audioMs=" + segment.getSamples().length * 1000L / sampleRate + " tailMs=" + tailMs
                                 + " asrQueueMs=" + (start - queued) + " asrMs=" + (SystemClock.elapsedRealtime() - start));
                         if (text.isEmpty() || shouldSkipNoiseOrDuplicate(text)) return;
                         main.post(() -> {
                             if (recognitionExecutor == worker || serviceStopping) {
-                                acceptText(text, segment.getStart(), end, queued - tailMs);
+                                acceptText(text, onset, end, queued - tailMs);
                             }
                         });
                     } catch (Exception e) {
@@ -823,16 +834,14 @@ public class AudioCaptureService extends Service {
         return out;
     }
 
-    private String runSecondPass(float[] samples) {
+    private String runSecondPass(float[] samples, float[] localAudio) {
         if (Thread.currentThread().isInterrupted()) {
             return "";
         }
 
-        float[] prepared = prepareSamplesForAsr(samples);
-
         // Optional cloud high-precision ASR (Groq Whisper); falls back to local on off/error.
         if (!serviceStopping && CloudAsr.isEnabled(getApplicationContext())) {
-            String cloudText = CloudAsr.transcribeSync(getApplicationContext(), prepared, LANGUAGE.SRC);
+            String cloudText = CloudAsr.transcribeSync(getApplicationContext(), prepareSamplesForAsr(samples), LANGUAGE.SRC);
             if (cloudText != null && !cloudText.isEmpty()) {
                 return cloudText;
             }
@@ -865,7 +874,7 @@ public class AudioCaptureService extends Service {
                 return "";
             }
 
-            stream.acceptWaveform(prepared, sampleRate);
+            stream.acceptWaveform(prepareSamplesForAsr(localAudio), sampleRate);
 
             if (Thread.currentThread().isInterrupted()) {
                 return "";

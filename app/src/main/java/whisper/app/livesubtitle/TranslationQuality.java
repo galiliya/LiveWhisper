@@ -33,6 +33,12 @@ final class TranslationQuality {
 
     static String thaiHints(String source) {
         StringBuilder hints = new StringBuilder();
+        if (source.contains("พี่") || source.contains("น้อง"))
+            hints.append("พี่、น้อง 单独用是称呼或自称，不能推断性别或亲属。无明确证据时用我、你、对方或省略；จ่ายให้น้องแล้ว→已经帮对方付了。明确的น้องสาว、พี่ชาย等保留亲属关系。姓名前沿用词典，不补亲属。 ");
+        if (source.contains("โบนัส"))
+            hints.append("称呼、表演或互动中 โบนัส 可能是演员 Bonus，工资福利中指奖金。 ");
+        if (source.contains("เครดิต"))
+            hints.append("影视场景 เครดิต 指片尾字幕或署名，บัตรเครดิต 是信用卡，ให้เครดิต 可指注明出处。 ");
         if (source.endsWith("เหรอ")) hints.append("必须保留疑问并以问号结尾，去向场景 ไปแล้วเหรอ→走了吗？ ");
         if (source.contains("มีตังค์")) hints.append("มีตังค์→有钱。 ");
         if (source.contains("เดี๋ยวก่อน")) hints.append("เดี๋ยวก่อน 表示等一下、先等等。 ");

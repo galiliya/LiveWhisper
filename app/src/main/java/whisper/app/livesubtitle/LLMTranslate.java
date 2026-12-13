@@ -147,6 +147,7 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
         final String text;
         long retryAfterMs;
         boolean degraded;
+        boolean directTransportFailure;
         String metrics = "";
         final int httpCode;
         final String error;
@@ -322,6 +323,11 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
                 if (generation != session) return;
                 Profile prof = profiles.get(i);
                 if (!available(prof)) continue;
+                if (stats.preferBackup(prof.cooldownKey(), SystemClock.elapsedRealtime())
+                        && next(profiles, i, prof) >= 0) {
+                    Log.i(TAG, "temporaryNetworkFallback=true");
+                    continue;
+                }
                 if (SystemClock.elapsedRealtime() - queued > 12000) break;
                 attempts++;
                 String first = request(prof, i, glossary, source, src, dst, contextSnapshot, false);
@@ -419,6 +425,9 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
         TranslationDiagnostics stats = diagnostics;
         CallResult r = translateSync(prof.baseUrl, prof.model, prof.apiKey, glossary, source, src, dst, context, correction);
         long elapsed = SystemClock.elapsedRealtime() - start;
+        if (!correction && (r.directTransportFailure || r.httpCode > 0)) {
+            stats.networkResult(prof.cooldownKey(), r.directTransportFailure, SystemClock.elapsedRealtime());
+        }
         Log.i(TAG, (correction ? "Correction" : "Profile") + " #" + (index + 1) + " HTTP=" + r.httpCode + " ms=" + elapsed
                 + r.metrics + (r.httpCode == 200 && !correction ? " " + stats.response(r.text != null) : ""));
         if (r.degraded || r.httpCode == 429 || r.httpCode == 402 || r.httpCode == 403) {
@@ -584,6 +593,8 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
     private static CallResult translateSync(String base, String model, String key,
                                             String glossary, String text, String src, String dst, List<String> contextLines, boolean correction) {
         HttpURLConnection conn = null;
+        boolean direct = false;
+        String stage = "prepare";
         try {
             JSONArray messages = new JSONArray();
 
@@ -656,7 +667,7 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
                     : base.replaceAll("/+$", "") + "/chat/completions";
 
             URL endpoint = new URL(urlStr);
-            boolean direct = TranslationDiagnostics.officialDeepSeek(endpoint);
+            direct = TranslationDiagnostics.officialDeepSeek(endpoint);
             body.put("max_tokens", direct ? 300 : 200);
             if (direct) body.put("thinking", new JSONObject().put("type", "disabled"));
             conn = (HttpURLConnection) endpoint.openConnection();
@@ -667,13 +678,17 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
             conn.setRequestProperty("Authorization", "Bearer " + key);
             conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
 
+            stage = "connect";
             byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
             try (OutputStream os = conn.getOutputStream()) {
+                stage = "send";
                 os.write(payload);
             }
 
+            stage = "response";
             int code = conn.getResponseCode();
             String raw = readStream(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream());
+            stage = "parse";
             if (code != 200) {
                 CallResult failure = new CallResult(null, code, extractErrorHint(code, raw));
                 String retry = conn.getHeaderField("Retry-After");
@@ -715,7 +730,11 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
                     + " reasoningTokens=" + (details == null ? -1 : details.optInt("reasoning_tokens", -1));
             return result;
         } catch (Exception e) {
-            return new CallResult(null, -1, e.getClass().getSimpleName() + ": " + e.getMessage());
+            CallResult failure = new CallResult(null, -1, e.getClass().getSimpleName());
+            failure.directTransportFailure = direct && (e instanceof java.net.SocketTimeoutException
+                    || e instanceof java.net.SocketException || e instanceof java.net.UnknownHostException);
+            failure.metrics = " stage=" + stage + " failure=" + e.getClass().getSimpleName();
+            return failure;
         } finally {
             if (conn != null) conn.disconnect();
         }

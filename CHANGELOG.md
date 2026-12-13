@@ -4,6 +4,15 @@ All notable changes to **LiveWhisper** (`main`) and **CB's Whispers** (`thai`) a
 
 ---
 
+## [v1.0.9] - 2026-12-13
+### Changed
+- `thai`：离线泰语长句从 4.8 秒起优先在短停顿断开，保留 6.5 秒保护。用最近音频补足句首最多 160 ms、句尾最多 64 ms，强制提交后重置检测状态并保持时间轴连续（`AudioCaptureService.java`、`SpeechWindow.java`）。
+- 泰中字幕区分礼称、自称和明确亲属，按句提示 Bonus、奖金和片尾字幕等多义词（`TranslationQuality.java`）。
+- DeepSeek 官方直连连续两次网络连接失败时，如有可用备用模型，短暂让备用模型接替。记录失败阶段与异常类型，不增加重试或权限（`LLMTranslate.java`、`TranslationDiagnostics.java`）。
+- 增加断句、称谓和网络恢复测试（`ThaiSessionTest.java`），版本升级至 1.0.9（versionCode 10，`app/build.gradle`）。
+
+---
+
 ## [v1.0.8] - 2026-12-13
 ### Fixed
 - `thai`：DeepSeek 官方 HTTPS 直连关闭思考，输出上限调整为 300 tokens，默认预设更新为 `deepseek-flash`。自定义官方地址同样生效，其他供应商保留原参数与顺序（`LLMTranslate.java`）。

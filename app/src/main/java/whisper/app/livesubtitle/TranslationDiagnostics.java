@@ -17,6 +17,26 @@ final class TranslationDiagnostics {
         }
     }
 
+    // Session-local. Count only successive transport failures for the same official profile.
+    private String failingProfile;
+    private long lastFailure, retryAt;
+
+    synchronized void networkResult(String profile, boolean failed, long now) {
+        if (!failed) {
+            if (profile.equals(failingProfile)) failingProfile = null;
+            return;
+        }
+        boolean repeated = profile.equals(failingProfile) && now - lastFailure <= 15000;
+        if (repeated && now < retryAt) return;
+        failingProfile = profile;
+        lastFailure = now;
+        retryAt = repeated ? now + 10000 : 0;
+    }
+
+    synchronized boolean preferBackup(String profile, long now) {
+        return profile.equals(failingProfile) && now < retryAt;
+    }
+
     private int completed, backups, failed, responses, empty;
 
     // Count each subtitle once, including when a provider was skipped during cooldown.
