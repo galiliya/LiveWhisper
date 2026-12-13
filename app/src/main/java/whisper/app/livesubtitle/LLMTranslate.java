@@ -578,13 +578,16 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
 
             boolean thaiInput = SpeechJoiner.thai(text);
             String systemPrompt = buildSystemPrompt(thaiInput ? "th" : src, dst, glossary);
-            if (isSimplifiedChinese(dst)) {
+            int boundary = text.indexOf("\n【后文参考");
+            String current = boundary < 0 ? text : text.substring(0, boundary);
+            ThaiMediaTerms media = isSimplifiedChinese(dst) ? new ThaiMediaTerms(current, contextLines) : null;
+            if (media != null) {
+                systemPrompt += media.hints;
+                text = media.translationInput + text.substring(current.length());
                 systemPrompt += "\n短句短译。上文只用于消歧，禁止添加称呼、评价或人物关系。";
                 if (thaiInput) {
                     systemPrompt += "\n泰语多人聊天，按话题理解省略和玩笑，保留疑问语气。พี่ 不必总译哥哥。未说完用省略号，勿补全。"
                             + "同一人的重复称呼可合并。只使用当前句出现的人名，不能从上文添加人物。泰文数字转阿拉伯数字。";
-                    int boundary = text.indexOf("\n【后文参考");
-                    String current = boundary < 0 ? text : text.substring(0, boundary);
                     systemPrompt += "\n" + TranslationQuality.thaiHints(current);
                     if (current.contains("ตอนนี้ขาด") && contextLines != null && contextLines.stream().anyMatch(line -> line.contains("ขาดใคร")))
                         systemPrompt += "上文问还缺谁，当前承接人员到场话题。";
@@ -686,7 +689,7 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
             // Strip any accidental <think>...</think> blocks from reasoning models.
             content = content.replaceAll("(?is)<think>.*?(?:</think>|$)", "").trim()
                     .replaceFirst("(?i)^(?:翻译如下|译文|translation)[:：]\\s*", "").trim();
-            if (isSimplifiedChinese(dst)) content = TranslationQuality.digits(content);
+            if (media != null) content = media.repair(TranslationQuality.digits(content));
             if (content.startsWith("\"") && content.endsWith("\"") && content.length() > 1) {
                 content = content.substring(1, content.length() - 1).trim();
             }

@@ -69,6 +69,8 @@ final class TranslationQuality {
 
     static Grade grade(String source, String text, boolean chinese, java.util.List<String> previous) {
         Grade initial = grade(source, text, chinese);
+        if (initial == Grade.OK && chinese && new ThaiMediaTerms(source, previous).suspicious(text))
+            return Grade.SUSPECT;
         if (initial == Grade.OK && chinese && (source.contains("แทนปู่") || source.contains("แทนบุ"))
                 && previous.stream().anyMatch(line -> line.contains("ขาดใคร"))
                 && (text.contains("代替") || text.contains("爷爷"))) return Grade.SUSPECT;
