@@ -80,7 +80,7 @@
     <string name="subtitle_collapse">收起字幕窗</string>
     <string name="subtitle_expand">展开字幕窗</string>
     <string name="subtitle_badge">字</string>
-    <string name="subtitle_export">导出字幕历史</string>
+    <string name="subtitle_export">字幕历史与精听</string>
     <string name="subtitle_save">保存 TXT 到 Downloads</string>
     <string name="subtitle_copy">复制全部</string>
     <string name="subtitle_copied">字幕已复制</string>

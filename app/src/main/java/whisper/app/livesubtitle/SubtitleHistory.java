@@ -1,37 +1,73 @@
 package whisper.app.livesubtitle;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/** Main-thread session history, independent of the trimmed overlay view list. */
+/** Entries and user selections belong to the main thread. */
 final class SubtitleHistory {
-    private final Map<Long, String[]> entries = new LinkedHashMap<>();
-
-    void add(long id, String source) {
-        entries.put(id, new String[]{source, ""});
+    static final class Entry {
+        final long id;
+        final String raw, src, dst;
+        final ReviewAudio.Clip clip;
+        String original = "", source, translation = "";
+        boolean edited;
+        Entry(long id, String raw, String src, String dst, ReviewAudio.Clip clip) {
+            this.id = id;
+            this.raw = source = raw;
+            this.src = src;
+            this.dst = dst;
+            this.clip = clip;
+        }
+        void choose(String text, String result) {
+            source = text;
+            translation = result;
+            edited = true;
+        }
+        void restore() {
+            source = raw;
+            translation = original;
+            edited = false;
+        }
+        String text() {
+            if (source.isEmpty()) return translation;
+            return source + (translation.isEmpty() || translation.equals(source) ? "" : "\n" + translation);
+        }
+        @Override public String toString() { return (edited ? "✓  " : "") + text(); }
     }
+    private final Map<Long, Entry> entries = new LinkedHashMap<>();
+    void add(long id, String source) { add(new Entry(id, source, "", "", null)); }
+    void add(Entry e) { entries.put(e.id, e); }
+    Entry get(long id) { return entries.get(id); }
+    List<Entry> all() { return new ArrayList<>(entries.values()); }
 
+    List<String> context(Entry e, boolean after) {
+        List<String> result = new ArrayList<>();
+        int step = after ? 1 : -1;
+        for (long i = e.id + step; result.size() < (after ? 4 : 6); i += step) {
+            Entry line = get(i);
+            if (line == null || !java.util.Objects.equals(e.src, line.src)) break;
+            result.add(after ? result.size() : 0, line.raw);
+        }
+        return result;
+    }
     boolean translate(long id, String translation) {
-        String[] entry = entries.get(id);
-        if (entry == null) return false;
-        entry[1] = translation;
+        Entry e = get(id);
+        if (e == null) return false;
+        e.original = translation;
+        if (e.edited) return false;
+        e.translation = translation;
         return true;
     }
-
-    void clear() {
-        entries.clear();
-    }
-
+    void clear() { entries.clear(); }
     String toText() {
         StringBuilder out = new StringBuilder();
-        for (String[] entry : entries.values()) {
-            if (entry[0].isEmpty() && entry[1].isEmpty()) continue;
+        for (Entry entry : entries.values()) {
+            String text = entry.text();
+            if (text.isEmpty()) continue;
             if (out.length() != 0) out.append("\n\n");
-            out.append(entry[0]);
-            if (!entry[1].isEmpty() && !entry[1].equals(entry[0])) {
-                if (!entry[0].isEmpty()) out.append('\n');
-                out.append(entry[1]);
-            }
+            out.append(text);
         }
         return out.toString();
     }

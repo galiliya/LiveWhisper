@@ -83,12 +83,13 @@ public class AudioCaptureService extends Service {
     private final Handler main = new Handler(Looper.getMainLooper());
     private long captureSession;
     private String pendingPrefix;
+    private ReviewAudio.Clip prefixClip;
     private long prefixEnd, prefixDetected, prefixGap, lastSpeechEnd = -1;
     private final Runnable flushPrefix = () -> {
         if (pendingPrefix != null) {
             String text = pendingPrefix;
             pendingPrefix = null;
-            dispatch(text, prefixDetected, prefixGap);
+            dispatch(text, prefixDetected, prefixGap, prefixClip);
         }
     };
     private String lastAsrText = "";
@@ -251,12 +252,16 @@ public class AudioCaptureService extends Service {
     public IBinder onBind(Intent intent) { return null; }
 
     private void initOfflineRecognizer() {
+        offlineRecognizer = newRecognizer(this, LANGUAGE.SRC, false);
+    }
+
+    static OfflineRecognizer newRecognizer(Context context, String language, boolean review) {
         // Please change getOfflineModelConfig() to add new models
         // See https://k2-fsa.github.io/sherpa/onnx/pretrained_models/index.html
         // for a list of available models
 
         // Thai uses the Pathumma Thai-specific RNNT model; other languages use Whisper base.
-        int asrModelType = Objects.equals(LANGUAGE.SRC, "th") ? 200 : 100;
+        int asrModelType = Objects.equals(language, "th") ? 200 : 100;
         String asrRuleFsts = null;
         Log.i(TAG, "Select model type " + asrModelType + " for ASR");
 
@@ -265,12 +270,13 @@ public class AudioCaptureService extends Service {
         OfflineModelConfig modelConfig =
                 OfflineRecognizerKt.getOfflineModelConfig(
                         asrModelType,
-                        LANGUAGE.SRC
+                        language
                 );
 
         OfflineRecognizerConfig config = new OfflineRecognizerConfig();
         config.setFeatConfig(featConfig);
         if (modelConfig != null) {
+            if (review) modelConfig.setNumThreads(1);
             config.setModelConfig(modelConfig);
         }
         if (asrModelType == 200) {
@@ -283,7 +289,7 @@ public class AudioCaptureService extends Service {
             config.setRuleFsts(asrRuleFsts);
         }
 
-        offlineRecognizer = new OfflineRecognizer(getAssets(),config);
+        return new OfflineRecognizer(context.getAssets(), config);
     }
 
     private void initVadModel() {
@@ -611,7 +617,7 @@ public class AudioCaptureService extends Service {
         return TRANSLATION.toString();
     }
 
-    private void processSamples(ExecutorService worker) {
+    private void processSamples(ExecutorService worker, ReviewAudio.Range range) {
         Log.i(TAG, "processing samples");
 
         int bufferSize = 512;
@@ -640,6 +646,7 @@ public class AudioCaptureService extends Service {
                 samples[i] = buffer[i] / 32768.0f;
             }
 
+            if (range != null) range.append(buffer, ret);
             totalSamples += ret;
             if (window != null) window.append(samples);
             vad.acceptWaveform(samples);
@@ -648,7 +655,7 @@ public class AudioCaptureService extends Service {
                 vad.flush();
                 Log.i(TAG, "continuousSpeechFlush");
             }
-            drainSegments(worker, totalSamples, vadOffset, window);
+            drainSegments(worker, totalSamples, vadOffset, window, range);
             if (forced) {
                 // Flush drains the native buffer but does not clear Silero's active speech state.
                 vad.reset();
@@ -657,18 +664,19 @@ public class AudioCaptureService extends Service {
         }
         if ((serviceStopping || !RECOGNIZING_STATUS.IS_RECOGNIZING) && !worker.isShutdown()) {
             vad.flush();
-            drainSegments(worker, totalSamples, vadOffset, window);
+            drainSegments(worker, totalSamples, vadOffset, window, range);
         }
         Log.i(TAG, "processSamples finished");
     }
 
-    private void drainSegments(ExecutorService worker, long totalSamples, long vadOffset, SpeechWindow window) {
+    private void drainSegments(ExecutorService worker, long totalSamples, long vadOffset, SpeechWindow window, ReviewAudio.Range range) {
         while (!vad.empty() && !worker.isShutdown()) {
             SpeechSegment segment = vad.front();
             vad.pop();
             long queued = SystemClock.elapsedRealtime();
             long onset = vadOffset + segment.getStart();
             long end = onset + segment.getSamples().length;
+            ReviewAudio.Clip clip = range == null ? null : range.clip(onset, end);
             float[] audio = window == null ? segment.getSamples() : window.extend(onset, segment.getSamples());
             long tailMs = Math.max(0, totalSamples - end) * 1000 / sampleRate;
             try {
@@ -682,7 +690,7 @@ public class AudioCaptureService extends Service {
                         if (text.isEmpty() || shouldSkipNoiseOrDuplicate(text)) return;
                         main.post(() -> {
                             if (recognitionExecutor == worker || serviceStopping) {
-                                acceptText(text, onset, end, queued - tailMs);
+                                acceptText(text, onset, end, queued - tailMs, clip);
                             }
                         });
                     } catch (Exception e) {
@@ -695,7 +703,7 @@ public class AudioCaptureService extends Service {
         }
     }
 
-    private void acceptText(String text, long start, long end, long detected) {
+    private void acceptText(String text, long start, long end, long detected, ReviewAudio.Clip clip) {
         if (!create_overlay_translation_text.current(captureSession)) return;
         main.removeCallbacks(flushPrefix);
         long gap = lastSpeechEnd < 0 ? -1 : (start - lastSpeechEnd) * 1000 / sampleRate;
@@ -704,20 +712,23 @@ public class AudioCaptureService extends Service {
             if (SpeechJoiner.canJoin(text, (start - prefixEnd) * 1000 / sampleRate)) {
                 text = pendingPrefix + " " + text;
                 gap = prefixGap;
+                clip = prefixClip == null || clip == null || prefixClip.store != clip.store ? null
+                        : new ReviewAudio.Clip(clip.store, prefixClip.start, clip.end, prefixClip.onset, clip.offset);
                 Log.i(TAG, "joinedPrefix");
                 pendingPrefix = null;
             } else flushPrefix.run();
         }
         if (!serviceStopping && SpeechJoiner.incomplete(text, LANGUAGE.SRC)) {
             pendingPrefix = text;
+            prefixClip = clip;
             prefixEnd = end;
             prefixGap = gap;
             prefixDetected = detected;
             main.postDelayed(flushPrefix, SpeechJoiner.thai(text) ? 480 : 240);
-        } else dispatch(text, detected, gap);
+        } else dispatch(text, detected, gap, clip);
     }
 
-    private void dispatch(String raw, long detected, long gap) {
+    private void dispatch(String raw, long detected, long gap, ReviewAudio.Clip clip) {
         if (!create_overlay_translation_text.current(captureSession)) return;
         String display = raw.substring(0, 1).toUpperCase() + raw.substring(1);
         if (!serviceStopping) {
@@ -731,7 +742,7 @@ public class AudioCaptureService extends Service {
                 MainActivity.full_voice_text.setGravity(Gravity.BOTTOM);
             }
         }
-        long id = create_overlay_translation_text.createPendingSubtitle(captureSession, display);
+        long id = create_overlay_translation_text.createPendingSubtitle(captureSession, display, clip);
         String sentence = isChineseDst() ? NameLexicon.apply(getApplicationContext(), display) : display;
         if (LLMTranslate.isEnabled(getApplicationContext())) {
             LLMTranslate.translateAsync(getApplicationContext(), raw, sentence, LANGUAGE.SRC, LANGUAGE.DST, gap, result -> {
@@ -779,7 +790,7 @@ public class AudioCaptureService extends Service {
         return false;
     }
 
-    private String cleanText(String text) {
+    static String cleanText(String text) {
         if (text == null) return "";
 
         // 1. Change the text to all lowercase so that the filter is case-insensitive (not case sensitive)
@@ -812,7 +823,7 @@ public class AudioCaptureService extends Service {
         return cleaned.trim();
     }
 
-    private float[] prepareSamplesForAsr(float[] samples) {
+    static float[] prepareSamplesForAsr(float[] samples) {
         if (samples == null || samples.length == 0) return samples;
         float peak = 0f;
         for (float s : samples) {
@@ -918,6 +929,7 @@ public class AudioCaptureService extends Service {
         Log.i(TAG, "Playback capture buffer size: " + numBytes + " bytes");
 
         AudioPlaybackCaptureConfiguration captureConfig = new AudioPlaybackCaptureConfiguration.Builder(mediaProjection)
+                        .excludeUid(android.os.Process.myUid())
                         .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
                         .addMatchingUsage(AudioAttributes.USAGE_GAME)
                         .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
@@ -1121,11 +1133,16 @@ public class AudioCaptureService extends Service {
             RECOGNIZING_STATUS.IS_RECOGNIZING = false;
             return;
         }
-        if (captureSession == 0) captureSession = create_overlay_translation_text.beginSession();
+        if (captureSession == 0) {
+            captureSession = create_overlay_translation_text.beginSession();
+            SubtitleReview.begin(this);
+        }
+        ReviewAudio.Range range = SubtitleReview.range();
+        lastSpeechEnd = -1;
         lastAsrText = "";
         recognitionExecutor = Executors.newSingleThreadExecutor();
         ExecutorService worker = recognitionExecutor;
-        recordingThread = new Thread(() -> processSamples(worker), "AudioPlaybackCaptureThread");
+        recordingThread = new Thread(() -> processSamples(worker, range), "AudioPlaybackCaptureThread");
         recordingThread.start();
         create_overlay_translation_text.refreshPauseState();
         new Handler(Looper.getMainLooper()).post(MainActivity::updateStatusSummary);

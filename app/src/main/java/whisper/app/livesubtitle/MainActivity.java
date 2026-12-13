@@ -839,15 +839,17 @@ public class MainActivity extends AppCompatActivity {
 
     private void showSubtitleExport() {
         String text = create_overlay_translation_text.exportSubtitleHistory();
-        if (text.isEmpty()) {
-            android.widget.Toast.makeText(this, R.string.subtitle_empty, android.widget.Toast.LENGTH_SHORT).show();
-            return;
-        }
         new androidx.appcompat.app.AlertDialog.Builder(this)
                 .setTitle(R.string.subtitle_export)
-                .setItems(new CharSequence[]{getText(R.string.subtitle_save), getText(R.string.subtitle_copy)},
-                        (dialog, which) -> {
-                            if (which == 0) saveSubtitleText(text);
+                .setItems(new CharSequence[]{"逐句精听", getText(R.string.subtitle_save),
+                        getText(R.string.subtitle_copy), "原声缓存设置"}, (dialog, which) -> {
+                            if (which == 3) { SubtitleReview.settings(this); return; }
+                            if (text.isEmpty()) {
+                                android.widget.Toast.makeText(this, R.string.subtitle_empty, android.widget.Toast.LENGTH_SHORT).show();
+                                return;
+                            }
+                            if (which == 0) { SubtitleReview.history(this); return; }
+                            if (which == 1) saveSubtitleText(text);
                             else {
                                 android.content.ClipboardManager clipboard =
                                         getSystemService(android.content.ClipboardManager.class);
@@ -900,6 +902,7 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        SubtitleReview.dismiss(this);
         super.onDestroy();
         stop_create_overlay_translation_text();
         stop_create_overlay_mic_button();

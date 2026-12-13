@@ -4,6 +4,14 @@ All notable changes to **LiveWhisper** (`main`) and **CB's Whispers** (`thai`) a
 
 ---
 
+## [v1.1.0] - 2026-12-13
+### Added
+- `thai`：点击浮窗字幕或从主界面字幕历史选择任意一句，支持精听重译、仅重译、听原声、复制、对比选择和恢复原版。导出跟随选择（`SubtitleReview.java`、`SubtitleHistory.java`、`MainActivity.java`、`create_overlay_translation_text.java`、`strings.xml`）。
+- 默认在应用私有临时文件缓存本次播放音频，每小时约 115 MB，可关闭或清除。停止监听后可回听，新会话或进程退出清理。精听使用独立本地识别器，回放排除自身采集（`AudioCaptureService.java`、`ReviewAudio.java`）。
+- 主动重译向当前可用的大模型发送文字候选、最多前 6 后 4 句识别原文，一次请求可能产生费用。实时翻译仍用两句原文和三线程（`LLMTranslate.java`）。新增选择、上下文及缓存测试（`ReviewTest.java`），升级至 1.1.0（versionCode 11，`app/build.gradle`）。
+
+---
+
 ## [v1.0.9] - 2026-12-13
 ### Changed
 - `thai`：离线泰语长句从 4.8 秒起优先在短停顿断开，保留 6.5 秒保护。用最近音频补足句首最多 160 ms、句尾最多 64 ms，强制提交后重置检测状态并保持时间轴连续（`AudioCaptureService.java`、`SpeechWindow.java`）。
