@@ -57,12 +57,14 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
     private static final ThreadPoolExecutor TRANSLATE_POOL = new ThreadPoolExecutor(3, 3, 0L,
             TimeUnit.MILLISECONDS, new PriorityBlockingQueue<>());
     private static volatile long session;
+    private static volatile TranslationDiagnostics diagnostics = new TranslationDiagnostics();
     // Only the immediately following utterance may resolve a dangling phrase.
     private static CompletableFuture<String> waiting;
 
 
     static void beginSession() {
         synchronized (RECENT_SOURCES) {
+            diagnostics = new TranslationDiagnostics();
             session++;
             waiting = null;
             RECENT_SOURCES.clear();
@@ -96,8 +98,8 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
                     "qwen-turbo", "qwen-flash", "qwen-plus"),
             new ProviderPreset("bailian_cn", "阿里百炼 (国内)", "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-turbo",
                     "qwen-turbo", "qwen-flash", "qwen-plus"),
-            new ProviderPreset("deepseek", "DeepSeek", "https://api.deepseek.com/v1", "deepseek-chat",
-                    "deepseek-chat"),
+            new ProviderPreset("deepseek", "DeepSeek", "https://api.deepseek.com", "deepseek-flash",
+                    "deepseek-flash"),
             new ProviderPreset("openai", "OpenAI", "https://api.openai.com/v1", "gpt-4.1-nano",
                     "gpt-4.1-nano", "gpt-4o-mini", "gpt-4.1-mini"),
             new ProviderPreset("nvidia", "NVIDIA NIM", "https://integrate.api.nvidia.com/v1",
@@ -145,6 +147,7 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
         final String text;
         long retryAfterMs;
         boolean degraded;
+        String metrics = "";
         final int httpCode;
         final String error;
 
@@ -187,7 +190,9 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
         if (u.contains("open.bigmodel.cn")) return "zhipu";
         if (u.contains("dashscope-intl.aliyuncs.com")) return "bailian_intl";
         if (u.contains("dashscope.aliyuncs.com")) return "bailian_cn";
-        if (u.contains("api.deepseek.com")) return "deepseek";
+        try {
+            if (TranslationDiagnostics.officialDeepSeek(new URL(baseUrl))) return "deepseek";
+        } catch (java.net.MalformedURLException ignored) { /* Unconfigured custom URL. */ }
         if (u.contains("integrate.api.nvidia.com")) return "nvidia";
         if (u.contains("models.github.ai")) return "github";
         if (u.contains("api.openai.com")) return "openai";
@@ -214,7 +219,7 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
                     ));
                 }
             } catch (Exception e) {
-                Log.w(TAG, "Failed to parse llm_profiles_json: " + e.getMessage());
+                Log.w(TAG, "Failed to parse llm_profiles_json");
             }
         }
         if (list.isEmpty()) {
@@ -274,6 +279,7 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
     static void translateAsync(Context c, String rawSource, String text, String src, String dst, long gapMs,
                                Callback cb, Callback correction) {
         final long generation = session;
+        final TranslationDiagnostics stats = diagnostics;
         final long queued = SystemClock.elapsedRealtime();
         final Handler main = new Handler(Looper.getMainLooper());
         SharedPreferences p = prefs(c);
@@ -319,7 +325,9 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
                 if (SystemClock.elapsedRealtime() - queued > 12000) break;
                 attempts++;
                 String first = request(prof, i, glossary, source, src, dst, contextSnapshot, false);
+                if (generation != session) return;
                 if (first == null) continue;
+                Log.i(TAG, stats.subtitle(i));
                 long checkStart = SystemClock.elapsedRealtime();
                 TranslationQuality.Grade grade = enabled ? TranslationQuality.grade(rawSource, first, isSimplifiedChinese(dst), contextSnapshot)
                         : TranslationQuality.Grade.OK;
@@ -345,6 +353,7 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
                 }
                 return;
             }
+            Log.i(TAG, stats.subtitle(-1));
             // A final Google fallback counts toward the same three-call ceiling.
             boolean allowFallback = attempts < 3 && SystemClock.elapsedRealtime() - queued <= 12000;
             main.post(() -> {
@@ -407,9 +416,11 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
     private static String request(Profile prof, int index, String glossary, String source, String src,
                                   String dst, List<String> context, boolean correction) {
         long start = SystemClock.elapsedRealtime();
+        TranslationDiagnostics stats = diagnostics;
         CallResult r = translateSync(prof.baseUrl, prof.model, prof.apiKey, glossary, source, src, dst, context, correction);
         long elapsed = SystemClock.elapsedRealtime() - start;
-        Log.i(TAG, (correction ? "Correction" : "Profile") + " #" + (index + 1) + " HTTP=" + r.httpCode + " ms=" + elapsed);
+        Log.i(TAG, (correction ? "Correction" : "Profile") + " #" + (index + 1) + " HTTP=" + r.httpCode + " ms=" + elapsed
+                + r.metrics + (r.httpCode == 200 && !correction ? " " + stats.response(r.text != null) : ""));
         if (r.degraded || r.httpCode == 429 || r.httpCode == 402 || r.httpCode == 403) {
             COOLDOWN_UNTIL.merge(prof.cooldownKey(), SystemClock.elapsedRealtime() +
                     (r.retryAfterMs > 0 ? r.retryAfterMs : COOLDOWN_MS), Math::max);
@@ -639,13 +650,16 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
             body.put("model", model);
             body.put("messages", messages);
             body.put("temperature", 0.1);
-            body.put("max_tokens", 200);
 
             String urlStr = base.endsWith("/chat/completions")
                     ? base
                     : base.replaceAll("/+$", "") + "/chat/completions";
 
-            conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            URL endpoint = new URL(urlStr);
+            boolean direct = TranslationDiagnostics.officialDeepSeek(endpoint);
+            body.put("max_tokens", direct ? 300 : 200);
+            if (direct) body.put("thinking", new JSONObject().put("type", "disabled"));
+            conn = (HttpURLConnection) endpoint.openConnection();
             conn.setRequestMethod("POST");
             conn.setConnectTimeout(correction ? 1200 : 3500);
             conn.setReadTimeout(correction ? 2800 : 6500);
@@ -681,11 +695,9 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
             }
             JSONObject json = new JSONObject(raw);
             JSONArray choices = json.optJSONArray("choices");
-            if (choices == null || choices.length() == 0) {
-                return new CallResult(null, code, "空回复");
-            }
-            JSONObject message = choices.getJSONObject(0).getJSONObject("message");
-            String content = message.isNull("content") ? "" : message.optString("content", "").trim();
+            JSONObject choice = choices == null ? null : choices.optJSONObject(0);
+            JSONObject message = choice == null ? null : choice.optJSONObject("message");
+            String content = message == null || message.isNull("content") ? "" : message.optString("content", "").trim();
             // Strip any accidental <think>...</think> blocks from reasoning models.
             content = content.replaceAll("(?is)<think>.*?(?:</think>|$)", "").trim()
                     .replaceFirst("(?i)^(?:翻译如下|译文|translation)[:：]\\s*", "").trim();
@@ -693,10 +705,15 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
             if (content.startsWith("\"") && content.endsWith("\"") && content.length() > 1) {
                 content = content.substring(1, content.length() - 1).trim();
             }
-            if (content.isEmpty()) {
-                return new CallResult(null, code, "译文为空");
-            }
-            return new CallResult(content, code, null);
+            JSONObject usage = json.optJSONObject("usage");
+            JSONObject details = usage == null ? null : usage.optJSONObject("completion_tokens_details");
+            String finish = TranslationDiagnostics.finish(choice == null ? "" : choice.optString("finish_reason", ""));
+            CallResult result = content.isEmpty() ? new CallResult(null, code, "译文为空") : new CallResult(content, code, null);
+            result.metrics = " directDeepSeek=" + direct + " hasText=" + !content.isEmpty() + " finish=" + finish
+                    + " inputTokens=" + (usage == null ? -1 : usage.optInt("prompt_tokens", -1))
+                    + " outputTokens=" + (usage == null ? -1 : usage.optInt("completion_tokens", -1))
+                    + " reasoningTokens=" + (details == null ? -1 : details.optInt("reasoning_tokens", -1));
+            return result;
         } catch (Exception e) {
             return new CallResult(null, -1, e.getClass().getSimpleName() + ": " + e.getMessage());
         } finally {

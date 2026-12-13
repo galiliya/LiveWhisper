@@ -4,6 +4,14 @@ All notable changes to **LiveWhisper** (`main`) and **CB's Whispers** (`thai`) a
 
 ---
 
+## [v1.0.8] - 2026-12-13
+### Fixed
+- `thai`：DeepSeek 官方 HTTPS 直连关闭思考，输出上限调整为 300 tokens，默认预设更新为 `deepseek-flash`。自定义官方地址同样生效，其他供应商保留原参数与顺序（`LLMTranslate.java`）。
+- 翻译日志区分 HTTP 成功与正文可用，记录结束原因、输入、输出和推理 token 数（缺失用 -1）。分会话统计非复核请求的空回复率与字幕备用接替率，不记录原文、译文或密钥（`TranslationDiagnostics.java`、`TranslationDiagnosticsTest.java`）。
+- 升级至 1.0.8（versionCode 9，`app/build.gradle`）。
+
+---
+
 ## [v1.0.7] - 2026-12-13
 ### Fixed
 - `main` / `thai`：简中翻译按句提示泰语集数、季数和影视词汇。结合看剧语境处理 EP17 的两种近音误识别，只规范化翻译输入，保留原始字幕。单一集数误译为同数时间时尝试本地修正，数字冲突沿用有限复核（`ThaiMediaTerms.java`、`LLMTranslate.java`、`TranslationQuality.java`）。
