@@ -63,4 +63,17 @@ public class ReviewTest {
         assertEquals(5000, count);
         audio.close();
     }
+    @Test public void voiceGuessRequiresImmediateQuestionAndNeverInfersIdentity() {
+        String question = "ให้ทุกคนทายว่าเสียงใคร";
+        for (String line : Arrays.asList("เออเอาโทรตอนปืนเจาะใช่ไหม", "เออเอาโทรตอนปืนจ่อใช่ไหม")) {
+            assertTrue(TranslationQuality.voiceGuess(line, Arrays.asList(question)));
+            assertFalse(TranslationQuality.voiceGuess(line, Arrays.asList(question, "ตอนเครดิต")));
+            assertEquals(TranslationQuality.Grade.UNREADABLE,
+                    TranslationQuality.grade(line, "拿枪指着的那段对吧？", true, Arrays.asList(question)));
+            assertEquals(TranslationQuality.Grade.OK,
+                    TranslationQuality.grade(line, "是 Guy 的声音，对吧？", true, Arrays.asList(question)));
+        }
+        assertFalse(TranslationQuality.voiceGuess("เสียงกายใช่ไหม", Arrays.asList(question)));
+        assertArrayEquals(new String[]{"guy", "bank"}, NameLexicon.names("กาย=guy|m\nกาย์=guy|m\n#ignored=skip|m\nแบงค์=bank|m\nคำ=词"));
+    }
 }

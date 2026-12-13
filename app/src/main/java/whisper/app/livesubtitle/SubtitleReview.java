@@ -120,6 +120,8 @@ final class SubtitleReview {
         List<String> actions = new ArrayList<>();
         if (ready) actions.add("精听重译");
         actions.add("仅重新翻译");
+        String[] names = NameLexicon.names(NameLexicon.raw(c));
+        if (names.length > 0 && "th".equals(e.src)) actions.add("指定人名重译");
         if (ready) actions.add("听原声");
         actions.add("复制本句");
         if (e.edited) actions.add("恢复原版");
@@ -133,8 +135,13 @@ final class SubtitleReview {
                             c.getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("字幕", e.text()));
                             break;
                         case "恢复原版": e.restore(); changed(e); break;
-                        case "听原声": run(c, e, true, true); break;
-                        default: run(c, e, actions.get(i).equals("精听重译"), false);
+                        case "指定人名重译":
+                            show(c, panel(c).setTitle("确认本句提到的人名 · 仅本次使用")
+                                    .setItems(names, (pick, index) -> run(c, e, false, false, names[index]))
+                                    .setNegativeButton("取消", null));
+                            break;
+                        case "听原声": run(c, e, true, true, ""); break;
+                        default: run(c, e, actions.get(i).equals("精听重译"), false, "");
                     }
                 }).setNegativeButton("取消", null));
     }
@@ -153,12 +160,19 @@ final class SubtitleReview {
         }
         refresh();
     }
-    private static void run(Context c, SubtitleHistory.Entry e, boolean listen, boolean play) {
+    private static void run(Context c, SubtitleHistory.Entry e, boolean listen, boolean play, String name) {
+        if (HISTORY.get(e.id) != e) return;
+        List<String> before = HISTORY.context(e, false), after = HISTORY.context(e, true);
+        if (!name.isEmpty() && LLMTranslate.isSimplifiedChinese(e.dst)
+                && TranslationQuality.voiceGuess(e.raw, before)) {
+            // The listener supplies the identity. Never let this override the ASR or its context.
+            compare(c, e, e.source, "是 " + name + " 的声音，对吧？", name, ++generation);
+            return;
+        }
         if (!play && !LLMTranslate.isEnabled(c)) {
             Toast.makeText(c, "请先配置大模型翻译", Toast.LENGTH_SHORT).show();
             return;
         }
-        List<String> before = HISTORY.context(e, false), after = HISTORY.context(e, true);
         String current = e.source;
         Context app = c.getApplicationContext();
         show(c, panel(c).setTitle(play ? "正在回放原声" : listen ? "正在精听重译" : "正在重新翻译")
@@ -180,7 +194,7 @@ final class SubtitleReview {
                     candidates.add(listen ? e.raw : current);
                     if (listen) recognize(app, e, candidates, ticket);
                     if (ticket != generation) return;
-                    answer = LLMTranslate.review(app, e, candidates, before, after);
+                    answer = LLMTranslate.review(app, e, candidates, before, after, name);
                 }
             } catch (Exception failure) {
                 Log.w("SubtitleReview", "failure=" + failure.getClass().getSimpleName());
@@ -195,16 +209,20 @@ final class SubtitleReview {
                             .setPositiveButton("知道了", null));
                     return;
                 }
-                show(c, panel(c).setTitle("对比字幕")
-                        .setMessage("当前\n" + e.text() + "\n\n新版\n" + result[0] + "\n" + result[1])
-                        .setNegativeButton("保留当前", null)
-                        .setPositiveButton("使用新版", (d,w) -> {
-                            if (ticket != generation || HISTORY.get(e.id) != e) return;
-                            e.choose(result[0], result[1]);
-                            changed(e);
-                        }));
+                compare(c, e, result[0], result[1], name, ticket);
             });
         });
+    }
+    private static void compare(Context c, SubtitleHistory.Entry e, String source, String translated,
+                                String name, int ticket) {
+        show(c, panel(c).setTitle(name.isEmpty() ? "对比字幕" : "对比字幕 · 已指定 " + name)
+                .setMessage("当前\n" + e.text() + "\n\n新版\n" + source + "\n" + translated)
+                .setNegativeButton("保留当前", null)
+                .setPositiveButton("使用新版", (d,w) -> {
+                    if (ticket != generation || HISTORY.get(e.id) != e) return;
+                    e.choose(source, translated);
+                    changed(e);
+                }));
     }
     private static void recognize(Context c, SubtitleHistory.Entry e, List<String> choices, int ticket) throws Exception {
         short[] pcm = e.clip.read();

@@ -4,6 +4,13 @@ All notable changes to **LiveWhisper** (`main`) and **CB's Whispers** (`thai`) a
 
 ---
 
+## [v1.1.1] - 2026-12-13
+### Fixed
+- `thai`：单句菜单增加「指定人名重译」，从词典选择这句确认听到的名字。只作用于本次翻译，保留原始识别文字，不写入实时上下文（`SubtitleReview.java`、`NameLexicon.java`、`LLMTranslate.java`）。
+- 紧接猜声音问题的两种误识别增加语境检查，未确认时不指定人物，手动确认后本地预览声音归属问句，不调用 API。补充回归测试（`TranslationQuality.java`、`ReviewTest.java`），升级到 1.1.1（versionCode 12，`app/build.gradle`）。
+
+---
+
 ## [v1.1.0] - 2026-12-13
 ### Added
 - `thai`：点击浮窗字幕或从主界面字幕历史选择任意一句，支持精听重译、仅重译、听原声、复制、对比选择和恢复原版。导出跟随选择（`SubtitleReview.java`、`SubtitleHistory.java`、`MainActivity.java`、`create_overlay_translation_text.java`、`strings.xml`）。

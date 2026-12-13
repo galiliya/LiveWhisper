@@ -73,8 +73,25 @@ final class TranslationQuality {
         return text.length() > Math.max(24, source.length() * 3);
     }
 
+    // A voice guessing question followed by a short, ambiguous ASR confirmation.
+    // No identity can be inferred just from the preceding question.
+    static boolean voiceGuess(String source, java.util.List<String> previous) {
+        if (previous == null || previous.isEmpty() || source.length() > 48) return false;
+        String question = previous.get(previous.size() - 1).replace(" ", "");
+        String current = source.replace(" ", "");
+        return question.contains("ทาย") && question.contains("เสียงใคร")
+                && current.endsWith("ใช่ไหม") && (current.contains("ปืนจ่อ") || current.contains("ปืนเจาะ"))
+                && !question.contains("ปืน") && !current.contains("ยิง");
+    }
+
+    static boolean offTopic(String text) {
+        return text.contains("枪") || text.contains("电话") || text.matches("(?i).*\\bgun\\b.*");
+    }
+
     static Grade grade(String source, String text, boolean chinese, java.util.List<String> previous) {
         Grade initial = grade(source, text, chinese);
+        if (chinese && initial != Grade.UNREADABLE && voiceGuess(source, previous) && offTopic(text))
+            return Grade.UNREADABLE;
         if (initial == Grade.OK && chinese && new ThaiMediaTerms(source, previous).suspicious(text))
             return Grade.SUSPECT;
         if (initial == Grade.OK && chinese && (source.contains("แทนปู่") || source.contains("แทนบุ"))

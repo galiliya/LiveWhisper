@@ -84,6 +84,18 @@ public final class NameLexicon {
         return value == null || value.trim().isEmpty() ? DEFAULT : value;
     }
 
+    static String[] names(String table) {
+        java.util.Set<String> choices = new java.util.LinkedHashSet<>();
+        for (String line : table.split("\n")) {
+            if (line.trim().startsWith("#")) continue;
+            int eq = line.indexOf('='), bar = line.indexOf('|');
+            if (eq < 1 || bar <= eq + 1) continue;
+            String name = line.substring(eq + 1, bar).trim();
+            if (name.matches("[\\p{L}\\p{M}0-9 .'-]{1,40}")) choices.add(name);
+        }
+        return choices.toArray(new String[0]);
+    }
+
     /** Match longest phrases first, without destroying ambiguous words in the ASR transcript. */
     static String hints(Context c, String text) {
         boolean[] used = new boolean[text.length()];
