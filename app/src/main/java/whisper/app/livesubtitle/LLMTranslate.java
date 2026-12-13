@@ -141,6 +141,7 @@ public final class LLMTranslate {
     private static final class CallResult {
         final String text;
         long retryAfterMs;
+        boolean degraded;
         final int httpCode;
         final String error;
 
@@ -311,7 +312,7 @@ public final class LLMTranslate {
                 String first = request(prof, i, glossary, source, src, dst, contextSnapshot, false);
                 if (first == null) continue;
                 long checkStart = SystemClock.elapsedRealtime();
-                TranslationQuality.Grade grade = enabled ? TranslationQuality.grade(rawSource, first, isSimplifiedChinese(dst))
+                TranslationQuality.Grade grade = enabled ? TranslationQuality.grade(rawSource, first, isSimplifiedChinese(dst), contextSnapshot)
                         : TranslationQuality.Grade.OK;
                 Log.i(TAG, "quality=" + grade + " checkMs=" + (SystemClock.elapsedRealtime() - checkStart));
                 if (grade != TranslationQuality.Grade.UNREADABLE) {
@@ -372,7 +373,7 @@ public final class LLMTranslate {
                 String input = after == null ? source : source + "\n【后文参考，仅消歧，不翻译】\n" + after;
                 String second = request(profiles.get(target), target, glossary, input, src, dst, context, true);
                 boolean ok = SystemClock.elapsedRealtime() - now <= 4000
-                        && TranslationQuality.grade(raw, second, isSimplifiedChinese(dst)) == TranslationQuality.Grade.OK;
+                        && TranslationQuality.grade(raw, second, isSimplifiedChinese(dst), context) == TranslationQuality.Grade.OK;
                 Log.i(TAG, "review=" + (ok ? "accepted" : "rejected") + " follow=" + (after != null));
                 if (ok) main.post(() -> { if (generation == session) callback.onResult(second); });
                 else main.post(failed);
@@ -400,7 +401,7 @@ public final class LLMTranslate {
         CallResult r = translateSync(prof.baseUrl, prof.model, prof.apiKey, glossary, source, src, dst, context, correction);
         long elapsed = SystemClock.elapsedRealtime() - start;
         Log.i(TAG, (correction ? "Correction" : "Profile") + " #" + (index + 1) + " HTTP=" + r.httpCode + " ms=" + elapsed);
-        if (r.httpCode == 429 || r.httpCode == 402 || r.httpCode == 403) {
+        if (r.degraded || r.httpCode == 429 || r.httpCode == 402 || r.httpCode == 403) {
             COOLDOWN_UNTIL.merge(prof.cooldownKey(), SystemClock.elapsedRealtime() +
                     (r.retryAfterMs > 0 ? r.retryAfterMs : COOLDOWN_MS), Math::max);
         }
@@ -577,6 +578,9 @@ public final class LLMTranslate {
                     systemPrompt += "\n" + TranslationQuality.thaiHints(current);
                     if (current.contains("ตอนนี้ขาด") && contextLines != null && contextLines.stream().anyMatch(line -> line.contains("ขาดใคร")))
                         systemPrompt += "上文问还缺谁，当前承接人员到场话题。";
+                    if (contextLines != null && contextLines.stream().anyMatch(line -> line.contains("ขาดใคร"))
+                            && (current.contains("แทนปู่") || current.contains("แทนบุ")))
+                        systemPrompt += "这里正在点名，疑似姓名的部分请用‘某人’表示，仅表达已知的到场信息。";
                     if (model.toLowerCase(Locale.ROOT).startsWith("glm-"))
                         systemPrompt += "\n承接上文指代，口语意译，保留残句，不能凭空加入时间、人名或亲属关系。";
                 }
@@ -652,6 +656,13 @@ public final class LLMTranslate {
                     } catch (NumberFormatException date) {
                         failure.retryAfterMs = conn.getHeaderFieldDate("Retry-After", 0) - System.currentTimeMillis();
                     }
+                }
+                if (code == 400 && "integrate.api.nvidia.com".equalsIgnoreCase(conn.getURL().getHost())
+                        && raw.contains("DEGRADED") && raw.contains("cannot be invoked")) {
+                    failure = new CallResult(null, code, "NVIDIA 模型服务降级，请稍后重试");
+                    failure.degraded = true;
+                    failure.retryAfterMs = 90000;
+                    Log.i(TAG, "providerDegraded=nvidia cooldownMs=90000");
                 }
                 return failure;
             }

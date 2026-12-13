@@ -33,20 +33,23 @@ final class TranslationQuality {
 
     static String thaiHints(String source) {
         StringBuilder hints = new StringBuilder();
+        if (source.endsWith("เหรอ")) hints.append("必须保留疑问并以问号结尾，去向场景 ไปแล้วเหรอ→走了吗？ ");
+        if (source.contains("มีตังค์")) hints.append("มีตังค์→有钱。 ");
         if (source.contains("เดี๋ยวก่อน")) hints.append("เดี๋ยวก่อน 表示等一下、先等等。 ");
         if (source.contains("เดี๋ยวนี้")) hints.append("เดี๋ยวนี้ 表示现在、如今。 ");
         if (source.contains("เมื่อกี้")) hints.append("เมื่อกี้ 指刚才，不是昨天。 ");
         if (source.contains("ตายแล้ว")) hints.append("惊叹或慌张时 ตายแล้ว 是天哪、糟了，只有明确谈论死亡时才直译。 ");
-        if (source.contains("มีปากมีเสียง")) hints.append("调侃时 มีปากมีเสียง 可译会顶嘴了，争执时可译拌嘴。 ");
+        if (source.contains("มีปากมีเสียง")) hints.append("调侃时 มีปากมีเสียง→会顶嘴了。只取一种含义。 ");
         if (source.contains("จ่าย") && source.contains("ให้"))
             hints.append("甲 จ่าย…ให้ 乙 หน่อย 是请甲帮乙付费，หน่อย 表示请求，不能颠倒付款人与受益人。 ");
         if (source.contains("แทนปู่") || source.contains("แทนบุ"))
-            hints.append("若上文在点名或讨论谁到了，连读部分可能是昵称，听不清时只保留确定的动作，勿猜亲属关系。 ");
+            hints.append("若上文在点名，连读部分疑似昵称，无法确定时只译成“刚才有人来了”一类表述，不推断是谁替谁来的。 ");
         if (source.length() <= 12 && source.endsWith("อะ")) hints.append("短称呼加อะ可译成‘…呢’，不要补时间或动作。 ");
         return hints.toString();
     }
 
     static boolean suspiciousThai(String source, String text) {
+        if (text.contains("哥哥哥") || text.contains("弟弟弟")) return true;
         if (source.matches("เดี๋ยวก่อน(?:นะ|ครับ|ค่ะ|ๆ)*") && !text.matches(".*[等慢稍停].*")) return true;
         if (source.length() <= 14 && text.contains("昨天") && !source.contains("เมื่อวาน")) return true;
         if (source.contains("โอ๊ยตายแล้ว") && text.contains("死了") && !text.contains("笑死")) return true;
@@ -59,9 +62,17 @@ final class TranslationQuality {
         if (source.contains("มีปากมีเสียง") && text.contains("有嘴")) return true;
         if (source.contains("มีตังค์") && text.contains("坦克") && !source.contains("รถถัง")) return true;
         if (source.contains("เมื่อกี้") && text.contains("已经之前")) return true;
-        if (source.endsWith("เหรอ") && !text.matches(".*[吗么呢啊呀？?吧].*")) return true;
+        if (source.endsWith("เหรอ") && !text.matches(".*[吗么呢啊呀？?].*")) return true;
         if (source.equals("ตอนนี้ขาด") && text.contains("缺货")) return true;
         return text.length() > Math.max(24, source.length() * 3);
+    }
+
+    static Grade grade(String source, String text, boolean chinese, java.util.List<String> previous) {
+        Grade initial = grade(source, text, chinese);
+        if (initial == Grade.OK && chinese && (source.contains("แทนปู่") || source.contains("แทนบุ"))
+                && previous.stream().anyMatch(line -> line.contains("ขาดใคร"))
+                && (text.contains("代替") || text.contains("爷爷"))) return Grade.SUSPECT;
+        return initial;
     }
 
     static Grade grade(String source, String text, boolean chinese) {
