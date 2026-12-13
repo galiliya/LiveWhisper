@@ -7,6 +7,21 @@ final class SpeechJoiner {
     private static final Pattern THAI = Pattern.compile("[ก-ฮ]");
     private static final Pattern LOOP = Pattern.compile("([ก-๎]{9,48}?)\\1{2,}");
 
+    // Measure active speech in samples, independent of device speed or translation latency.
+    static final class SpeechLimit {
+        private int active;
+        boolean shouldFlush(boolean speaking, boolean ended, int samples, int rate) {
+            if (!speaking || ended) {
+                active = 0;
+                return false;
+            }
+            active += samples;
+            if (active < rate * 13 / 2) return false;
+            active = 0;
+            return true;
+        }
+    }
+
     static boolean thai(String text) { return THAI.matcher(text).find(); }
 
     static boolean incomplete(String text, String language) {

@@ -144,6 +144,7 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
     private static final class CallResult {
         final String text;
         long retryAfterMs;
+        boolean degraded;
         final int httpCode;
         final String error;
 
@@ -282,6 +283,8 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
         if (thaiChinese) {
             if (terms.equals(DEFAULT_GLOSSARY)) terms = "บาท=泰铢；ทุ่ม=晚上整点；ค่ะ/ครับ=语气词";
             terms += NameLexicon.hints(c, rawSource);
+            if (rawSource.contains("แบงค์อาทิตย์ครับ") && !terms.contains("แบงค์อาทิตย์="))
+                terms += "\n自我介绍时 แบงค์อาทิตย์ 指 Bank Artit，作为完整人名。";
         }
         final String source = thaiChinese ? SpeechJoiner.forTranslation(rawSource) : text.trim();
         final String glossary = terms;
@@ -318,7 +321,7 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
                 String first = request(prof, i, glossary, source, src, dst, contextSnapshot, false);
                 if (first == null) continue;
                 long checkStart = SystemClock.elapsedRealtime();
-                TranslationQuality.Grade grade = enabled ? TranslationQuality.grade(rawSource, first, isSimplifiedChinese(dst))
+                TranslationQuality.Grade grade = enabled ? TranslationQuality.grade(rawSource, first, isSimplifiedChinese(dst), contextSnapshot)
                         : TranslationQuality.Grade.OK;
                 Log.i(TAG, "quality=" + grade + " checkMs=" + (SystemClock.elapsedRealtime() - checkStart));
                 if (grade != TranslationQuality.Grade.UNREADABLE) {
@@ -379,7 +382,7 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
                 String input = after == null ? source : source + "\n【后文参考，仅消歧，不翻译】\n" + after;
                 String second = request(profiles.get(target), target, glossary, input, src, dst, context, true);
                 boolean ok = SystemClock.elapsedRealtime() - now <= 4000
-                        && TranslationQuality.grade(raw, second, isSimplifiedChinese(dst)) == TranslationQuality.Grade.OK;
+                        && TranslationQuality.grade(raw, second, isSimplifiedChinese(dst), context) == TranslationQuality.Grade.OK;
                 Log.i(TAG, "review=" + (ok ? "accepted" : "rejected") + " follow=" + (after != null));
                 if (ok) main.post(() -> { if (generation == session) callback.onResult(second); });
                 else main.post(failed);
@@ -407,7 +410,7 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
         CallResult r = translateSync(prof.baseUrl, prof.model, prof.apiKey, glossary, source, src, dst, context, correction);
         long elapsed = SystemClock.elapsedRealtime() - start;
         Log.i(TAG, (correction ? "Correction" : "Profile") + " #" + (index + 1) + " HTTP=" + r.httpCode + " ms=" + elapsed);
-        if (r.httpCode == 429 || r.httpCode == 402 || r.httpCode == 403) {
+        if (r.degraded || r.httpCode == 429 || r.httpCode == 402 || r.httpCode == 403) {
             COOLDOWN_UNTIL.merge(prof.cooldownKey(), SystemClock.elapsedRealtime() +
                     (r.retryAfterMs > 0 ? r.retryAfterMs : COOLDOWN_MS), Math::max);
         }
@@ -539,14 +542,9 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
                     "- 只翻译【当前句】，绝对不要把【上文参考】的内容混进译文，不要续写或编造剧情；不确定时宁可简洁直白；\n" +
                     "- 保留数字、价格、货币、商品名、人名；\n" +
                     "- 人名参考有歧义，按上下文判断，普通词按本义翻译，仅保留确认的英文人名、品牌、术语；\n" +
-                    "- 形如 bank哥、copter弟 的片段是“英文人名+中文称谓”，整块原样保留，不要改写，不要重复加哥/弟，也不要把英文名翻成中文；\n" +
-                    "- 英文名的大小写按原文保留（原文 bank 就不要写成 Bank）；\n" +
+                    "- 已确认的人名遵循词典拼写与称谓，不要重复添加哥、弟等称呼。\n" +
                     "- 泰语 ทุ่ม 表示晚上整点（สองทุ่ม=20:00、สามทุ่ม=21:00），不要译成“第二集/第三集”；\n" +
                     "- 输入来自语音识别（ASR），若遇明显同音错字可结合上文微调，但不要过度脑补；\n" +
-                    "示例：\n" +
-                    "guy น่ารักมาก → guy很可爱\n" +
-                    "bank哥มาแล้ว → bank哥来了\n" +
-                    "copter弟จะมาไลฟ์ → copter弟要来直播\n" +
                     "- 只输出译文，不要解释，不要加引号。";
             if (glossary != null && !glossary.isEmpty()) {
                 p += "\n术语表：" + glossary;
@@ -583,10 +581,16 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
             if (isSimplifiedChinese(dst)) {
                 systemPrompt += "\n短句短译。上文只用于消歧，禁止添加称呼、评价或人物关系。";
                 if (thaiInput) {
-                    systemPrompt += "\n泰语多人聊天：按话题理解省略和玩笑，保留疑问语气。พี่ 不必总译哥哥。未说完可用省略号，别补剧情。"
-                            + "\n根据语境选义，例如聊谁没到时 ตอนนี้ขาด→现在还少……；惊叹 ตายแล้ว→天啊；มีตังค์→有钱；"
-                            + "调侃 มีปากมีเสียง→会顶嘴了；ขำไม่ไหว→笑死了；ไปแล้วเหรอ→走了吗？จริงดิ→真的假的？"
-                            + "\n泰文数字转阿拉伯数字，อีพี๑๗=第17集，๓ชั่วโมง=3小时。";
+                    systemPrompt += "\n泰语多人聊天，按话题理解省略和玩笑，保留疑问语气。พี่ 不必总译哥哥。未说完用省略号，勿补全。"
+                            + "同一人的重复称呼可合并。只使用当前句出现的人名，不能从上文添加人物。泰文数字转阿拉伯数字。";
+                    int boundary = text.indexOf("\n【后文参考");
+                    String current = boundary < 0 ? text : text.substring(0, boundary);
+                    systemPrompt += "\n" + TranslationQuality.thaiHints(current);
+                    if (current.contains("ตอนนี้ขาด") && contextLines != null && contextLines.stream().anyMatch(line -> line.contains("ขาดใคร")))
+                        systemPrompt += "上文问还缺谁，当前承接人员到场话题。";
+                    if (contextLines != null && contextLines.stream().anyMatch(line -> line.contains("ขาดใคร"))
+                            && (current.contains("แทนปู่") || current.contains("แทนบุ")))
+                        systemPrompt += "这里正在点名，疑似姓名的部分请用‘某人’表示，仅表达已知的到场信息。";
                     if (model.toLowerCase(Locale.ROOT).startsWith("glm-"))
                         systemPrompt += "\n承接上文指代，口语意译，保留残句，不能凭空加入时间、人名或亲属关系。";
                 }
@@ -662,6 +666,13 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
                     } catch (NumberFormatException date) {
                         failure.retryAfterMs = conn.getHeaderFieldDate("Retry-After", 0) - System.currentTimeMillis();
                     }
+                }
+                if (code == 400 && "integrate.api.nvidia.com".equalsIgnoreCase(conn.getURL().getHost())
+                        && raw.contains("DEGRADED") && raw.contains("cannot be invoked")) {
+                    failure = new CallResult(null, code, "NVIDIA 模型服务降级，请稍后重试");
+                    failure.degraded = true;
+                    failure.retryAfterMs = 90000;
+                    Log.i(TAG, "providerDegraded=nvidia cooldownMs=90000");
                 }
                 return failure;
             }

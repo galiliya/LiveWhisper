@@ -623,6 +623,7 @@ public class AudioCaptureService extends Service {
             return;
         }
 
+        SpeechJoiner.SpeechLimit limit = "th".equals(LANGUAGE.SRC) ? new SpeechJoiner.SpeechLimit() : null;
         long totalSamples = 0;
         while (!Thread.currentThread().isInterrupted() && RECOGNIZING_STATUS.IS_RECOGNIZING && !serviceStopping) {
             int ret = record.read(buffer, 0, buffer.length);
@@ -639,6 +640,10 @@ public class AudioCaptureService extends Service {
 
             totalSamples += ret;
             vad.acceptWaveform(samples);
+            if (limit != null && limit.shouldFlush(vad.isSpeechDetected(), !vad.empty(), ret, sampleRate)) {
+                vad.flush();
+                Log.i(TAG, "continuousSpeechFlush");
+            }
             drainSegments(worker, totalSamples);
         }
         if ((serviceStopping || !RECOGNIZING_STATUS.IS_RECOGNIZING) && !worker.isShutdown()) {

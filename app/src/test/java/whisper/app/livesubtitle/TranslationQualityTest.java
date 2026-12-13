@@ -66,6 +66,39 @@ public class TranslationQualityTest {
         assertEquals(phrase + phrase, SpeechJoiner.forTranslation(phrase + phrase + phrase));
         assertEquals("ไม่ไม่ไม่", SpeechJoiner.forTranslation("ไม่ไม่ไม่"));
     }
+    @Test public void longSpeechFlushesOnceAndNaturalBoundariesReset() {
+        SpeechJoiner.SpeechLimit limit = new SpeechJoiner.SpeechLimit();
+        assertFalse(limit.shouldFlush(true, false, 100000, 16000));
+        assertFalse(limit.shouldFlush(true, true, 4000, 16000));
+        assertFalse(limit.shouldFlush(true, false, 100000, 16000));
+        assertTrue(limit.shouldFlush(true, false, 4000, 16000));
+        assertFalse(limit.shouldFlush(true, false, 512, 16000));
+        assertFalse(limit.shouldFlush(false, false, 104000, 16000));
+    }
+    @Test public void thaiTimeAndPaymentErrors() {
+        assertEquals(SUSPECT, grade("ไปแล้วเหรอ", "已经走了，好吧", true));
+        assertEquals(SUSPECT, grade("พี่รวย", "哥哥哥有钱", true));
+        assertEquals(SUSPECT, grade("เดี๋ยวก่อน", "刚才", true));
+        assertEquals(OK, grade("เดี๋ยวก่อน", "先等一下", true));
+        assertEquals(SUSPECT, grade("จิ๋วอะ", "昨天来了吗", true));
+        assertEquals(OK, grade("เมื่อวาน", "昨天", true));
+        assertEquals(SUSPECT, grade("จ่ายค่าเน็ตให้พี่แบงค์หน่อย", "bank哥你少付点网费吧", true));
+        assertEquals(SUSPECT, grade("แบงค์อาทิตย์ครับ", "bank哥，星期天", true));
+        assertEquals(OK, grade("วันอาทิตย์", "星期天", true));
+        assertEquals(OK, grade("เขาตายแล้ว", "他已经死了", true));
+    }
+    @Test public void hintsDoNotIntroduceUnrelatedNames() {
+        assertEquals("", TranslationQuality.thaiHints("สวัสดีครับ"));
+        assertTrue(TranslationQuality.thaiHints("เดี๋ยวก่อน").contains("等一下"));
+        assertTrue(TranslationQuality.thaiHints("จ่ายค่าเน็ตให้พี่แบงค์หน่อย").contains("付款人"));
+    }
+    @Test public void ambiguousKinshipDependsOnConversation() {
+        String src = "เมื่อกี้แทนปู่มานี่";
+        assertEquals(SUSPECT, grade(src, "刚才代替爷爷来了", true, java.util.Arrays.asList("ตอนนี้ขาดใคร", "ตอนนี้ขาด")));
+        assertEquals(OK, grade(src, "刚才代替爷爷来了", true, java.util.Collections.emptyList()));
+        assertEquals(OK, grade(src, "刚才有人来了", true, java.util.Collections.singletonList("ตอนนี้ขาดใคร")));
+        assertEquals(UNREADABLE, grade(src, null, true, java.util.Collections.emptyList()));
+    }
     @Test public void standaloneRepliesAreImmediate() {
         assertTrue(SpeechJoiner.incomplete("เพราะว่า", "th"));
         assertFalse(SpeechJoiner.incomplete("ใช่", "th"));

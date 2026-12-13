@@ -19,8 +19,8 @@ import java.util.regex.Pattern;
  *   แบงก์=bank|m      -> bare name, พี่แบงก์ -> bank哥, น้องแบงก์ -> bank弟
  *   แบงก์พัน=一千铢纸币  -> explicit phrase, matched before the bare name
  *
- * Replacements run on the ASR transcript before translation, so both the LLM
- * and the Google fallback receive "bank哥" instead of "พี่แบงก์".
+ * The LLM sees Thai ASR text with matching hints. Only the Google fallback
+ * uses direct replacements for Thai input.
  */
 public final class NameLexicon {
     public static final String PREFS = LLMTranslate.PREFS;

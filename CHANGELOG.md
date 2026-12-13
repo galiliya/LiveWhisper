@@ -4,6 +4,15 @@ All notable changes to **LiveWhisper** (`main`) and **CB's Whispers** (`thai`) a
 
 ---
 
+## [v1.0.6] - 2026-12-13
+### Changed
+- `main` / `thai`：泰语连续讲话超过约 6.5 秒时提交当前语音，优先利用较早的停顿，降低长段等待（`AudioCaptureService.java`、`SpeechJoiner.java`）。
+- 按当前原文提供泰语短语、付费对象与称呼提示，检查时间词误译、异常称谓和疑似角色颠倒。泰语版移除无关姓名示例，补充完整姓名参考（`LLMTranslate.java`、`TranslationQuality.java`、`TranslationQualityTest.java`）。
+- NVIDIA 明确返回 `DEGRADED` 且无法调用时，该模型冷却 90 秒。按已配置顺序选择其他可用模型，保留每句一次复核限制（`LLMTranslate.java`）。
+- 版本升级到 1.0.6（versionCode 7，`app/build.gradle`），包含未单独发布的 1.0.5 改动。
+
+---
+
 ## [v1.0.5] - 2026-12-12
 ### Changed
 - `main` / `thai`：优化泰语直播口语、问句、称谓和未完句的翻译提示，区分 GLM 与 NVIDIA。泰语版保留原文，按句提供词典参考（`LLMTranslate.java`、`NameLexicon.java`）。
