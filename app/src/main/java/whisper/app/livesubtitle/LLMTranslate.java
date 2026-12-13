@@ -570,10 +570,13 @@ public final class LLMTranslate {
             if (isSimplifiedChinese(dst)) {
                 systemPrompt += "\n短句短译。上文只用于消歧，禁止添加称呼、评价或人物关系。";
                 if (thaiInput) {
-                    systemPrompt += "\n泰语多人聊天：按话题理解省略和玩笑，保留疑问语气。พี่ 不必总译哥哥。未说完可用省略号，别补剧情。"
-                            + "\n根据语境选义，例如聊谁没到时 ตอนนี้ขาด→现在还少……；惊叹 ตายแล้ว→天啊；มีตังค์→有钱；"
-                            + "调侃 มีปากมีเสียง→会顶嘴了；ขำไม่ไหว→笑死了；ไปแล้วเหรอ→走了吗？จริงดิ→真的假的？"
-                            + "\n泰文数字转阿拉伯数字，อีพี๑๗=第17集，๓ชั่วโมง=3小时。";
+                    systemPrompt += "\n泰语多人聊天，按话题理解省略和玩笑，保留疑问语气。พี่ 不必总译哥哥。未说完用省略号，勿补全。"
+                            + "同一人的重复称呼可合并。只使用当前句出现的人名，不能从上文添加人物。泰文数字转阿拉伯数字。";
+                    int boundary = text.indexOf("\n【后文参考");
+                    String current = boundary < 0 ? text : text.substring(0, boundary);
+                    systemPrompt += "\n" + TranslationQuality.thaiHints(current);
+                    if (current.contains("ตอนนี้ขาด") && contextLines != null && contextLines.stream().anyMatch(line -> line.contains("ขาดใคร")))
+                        systemPrompt += "上文问还缺谁，当前承接人员到场话题。";
                     if (model.toLowerCase(Locale.ROOT).startsWith("glm-"))
                         systemPrompt += "\n承接上文指代，口语意译，保留残句，不能凭空加入时间、人名或亲属关系。";
                 }

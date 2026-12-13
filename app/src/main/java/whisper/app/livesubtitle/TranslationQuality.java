@@ -31,7 +31,27 @@ final class TranslationQuality {
     private static final Pattern LOOP = Pattern.compile("([\\p{IsHan}a-zA-Z]{6,32})[，,。！？\\s]+\\1");
     private static final Pattern ENGLISH = Pattern.compile("(?i)\\b(?:hello|hi|thanks|please|sorry|okay|yes|goodbye)\\b");
 
+    static String thaiHints(String source) {
+        StringBuilder hints = new StringBuilder();
+        if (source.contains("เดี๋ยวก่อน")) hints.append("เดี๋ยวก่อน 表示等一下、先等等。 ");
+        if (source.contains("เดี๋ยวนี้")) hints.append("เดี๋ยวนี้ 表示现在、如今。 ");
+        if (source.contains("เมื่อกี้")) hints.append("เมื่อกี้ 指刚才，不是昨天。 ");
+        if (source.contains("ตายแล้ว")) hints.append("惊叹或慌张时 ตายแล้ว 是天哪、糟了，只有明确谈论死亡时才直译。 ");
+        if (source.contains("มีปากมีเสียง")) hints.append("调侃时 มีปากมีเสียง 可译会顶嘴了，争执时可译拌嘴。 ");
+        if (source.contains("จ่าย") && source.contains("ให้"))
+            hints.append("甲 จ่าย…ให้ 乙 หน่อย 是请甲帮乙付费，หน่อย 表示请求，不能颠倒付款人与受益人。 ");
+        if (source.contains("แทนปู่") || source.contains("แทนบุ"))
+            hints.append("若上文在点名或讨论谁到了，连读部分可能是昵称，听不清时只保留确定的动作，勿猜亲属关系。 ");
+        if (source.length() <= 12 && source.endsWith("อะ")) hints.append("短称呼加อะ可译成‘…呢’，不要补时间或动作。 ");
+        return hints.toString();
+    }
+
     static boolean suspiciousThai(String source, String text) {
+        if (source.matches("เดี๋ยวก่อน(?:นะ|ครับ|ค่ะ|ๆ)*") && !text.matches(".*[等慢稍停].*")) return true;
+        if (source.length() <= 14 && text.contains("昨天") && !source.contains("เมื่อวาน")) return true;
+        if (source.contains("โอ๊ยตายแล้ว") && text.contains("死了") && !text.contains("笑死")) return true;
+        if (source.contains("จ่ายค่าเน็ตให้") && (text.contains("少付") || text.contains("少交"))) return true;
+        if (source.contains("แบงค์อาทิตย์ครับ") && text.contains("星期天")) return true;
         if (ENGLISH.matcher(text).find() && !ENGLISH.matcher(source).find()) return true;
         if (text.matches("(?i).*(?:[a-z]{2,}\\s+){4,}[a-z]{2,}.*") && !source.matches(".*[A-Za-z].*")) return true;
         Matcher loop = LOOP.matcher(text);
