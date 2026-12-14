@@ -52,6 +52,7 @@ import java.io.IOException;
 import java.io.UnsupportedEncodingException;
 import java.net.URLEncoder;
 import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
@@ -90,7 +91,7 @@ public class AudioCaptureService extends Service {
         if (pendingPrefix != null) {
             String text = pendingPrefix;
             pendingPrefix = null;
-            dispatch(text, prefixDetected, prefixGap, prefixClip, "");
+            dispatch(text, prefixDetected, prefixGap, prefixClip, CompletableFuture.completedFuture(""));
         }
     };
     private String lastAsrText = "";
@@ -278,6 +279,7 @@ public class AudioCaptureService extends Service {
         config.setFeatConfig(featConfig);
         if (modelConfig != null) {
             if (review) modelConfig.setNumThreads(1);
+            else if (asrModelType == 200) modelConfig.setNumThreads(3);
             config.setModelConfig(modelConfig);
         }
         if (asrModelType == 200) {
@@ -300,9 +302,10 @@ public class AudioCaptureService extends Service {
         if (config != null) {
             if ("th".equals(LANGUAGE.SRC)) {
                 // Zipformer only. Keep the Whisper defaults when changing languages.
-                config.getSileroVadModelConfig().setMinSilenceDuration(0.45f);
+                boolean cloud = CloudAsr.isEnabled(getApplicationContext());
+                config.getSileroVadModelConfig().setMinSilenceDuration(cloud ? 0.45f : 0.40f);
                 config.getSileroVadModelConfig().setMinSpeechDuration(0.28f);
-                config.getSileroVadModelConfig().setMaxSpeechDuration(CloudAsr.isEnabled(getApplicationContext()) ? 6.0f : 4.8f);
+                config.getSileroVadModelConfig().setMaxSpeechDuration(cloud ? 6.0f : 4.0f);
             }
             this.vad = new Vad(getAssets(), config);
         }
@@ -691,13 +694,18 @@ public class AudioCaptureService extends Service {
                         Log.i(TAG, "audioMs=" + segment.getSamples().length * 1000L / sampleRate + " tailMs=" + tailMs
                                 + " asrQueueMs=" + (start - queued) + " asrMs=" + (SystemClock.elapsedRealtime() - start));
                         if (text.isEmpty() || shouldSkipNoiseOrDuplicate(text)) return;
-                        String alternative = retryThai(text, audio, segment.getSamples(), continuation,
-                                onset, start, start - queued);
+                        long ready = SystemClock.elapsedRealtime();
+                        CompletableFuture<String> candidate = new CompletableFuture<>();
+                        // All completions run on main. Post the original before any optional native work.
                         main.post(() -> {
                             if (recognitionExecutor == worker || serviceStopping) {
-                                acceptText(text, onset, end, queued - tailMs, clip, alternative);
+                                acceptText(text, onset, end, queued - tailMs, clip, candidate, ready);
                             }
                         });
+                        String alternative = retryThai(text, audio, segment.getSamples(), continuation,
+                                onset, start, start - queued);
+                        main.post(() -> candidate.complete(ThaiCandidate.remaining(ready,
+                                SystemClock.elapsedRealtime()) > 0 ? alternative : ""));
                     } catch (Exception e) {
                         Log.e(TAG, "Final recognition error", e);
                     }
@@ -708,15 +716,20 @@ public class AudioCaptureService extends Service {
         }
     }
 
-    private void acceptText(String text, long start, long end, long detected, ReviewAudio.Clip clip, String alternative) {
+    private void acceptText(String text, long start, long end, long detected, ReviewAudio.Clip clip,
+                            CompletableFuture<String> pending, long ready) {
         if (!create_overlay_translation_text.current(captureSession)) return;
+        if (!pending.isDone()) main.postDelayed(() -> pending.complete(""),
+                ThaiCandidate.remaining(ready, SystemClock.elapsedRealtime()));
+        CompletableFuture<String> candidate = pending;
         main.removeCallbacks(flushPrefix);
         long gap = lastSpeechEnd < 0 ? -1 : (start - lastSpeechEnd) * 1000 / sampleRate;
         lastSpeechEnd = end;
         boolean joined = false;
         if (pendingPrefix != null) {
             if (SpeechJoiner.canJoin(text, (start - prefixEnd) * 1000 / sampleRate)) {
-                if (!alternative.isEmpty()) alternative = pendingPrefix + " " + alternative;
+                String prefix = pendingPrefix;
+                candidate = candidate.thenApply(alt -> alt.isEmpty() ? "" : prefix + " " + alt);
                 text = pendingPrefix + " " + text;
                 gap = prefixGap;
                 clip = prefixClip == null || clip == null || prefixClip.store != clip.store ? null
@@ -741,10 +754,10 @@ public class AudioCaptureService extends Service {
                     main.postDelayed(flushPrefix, 600 - delay);
                 else flushPrefix.run();
             }, delay);
-        } else dispatch(text, detected, gap, clip, alternative);
+        } else dispatch(text, detected, gap, clip, candidate);
     }
 
-    private void dispatch(String raw, long detected, long gap, ReviewAudio.Clip clip, String alternative) {
+    private void dispatch(String raw, long detected, long gap, ReviewAudio.Clip clip, CompletableFuture<String> candidate) {
         if (!create_overlay_translation_text.current(captureSession)) return;
         String display = raw.substring(0, 1).toUpperCase() + raw.substring(1);
         if (!serviceStopping) {
@@ -761,13 +774,19 @@ public class AudioCaptureService extends Service {
         long id = create_overlay_translation_text.createPendingSubtitle(captureSession, display, clip);
         String sentence = isChineseDst() ? NameLexicon.apply(getApplicationContext(), display) : display;
         if (LLMTranslate.isEnabled(getApplicationContext())) {
-            LLMTranslate.translateAsync(getApplicationContext(), raw, sentence, alternative, LANGUAGE.SRC, LANGUAGE.DST, gap, id, result -> {
-                if (result == null) translateWithGoogle(id, display, sentence);
-                else {
-                    Log.i(TAG, "endToResultMs=" + (SystemClock.elapsedRealtime() - detected));
-                    applyTranslation(id, display, sentence, result);
-                }
-            }, result -> applyTranslation(id, display, sentence, result));
+            String src = LANGUAGE.SRC, dst = LANGUAGE.DST;
+            long shown = SystemClock.elapsedRealtime();
+            candidate.thenAccept(alternative -> {
+                if (!create_overlay_translation_text.current(captureSession)) return;
+                Log.i(TAG, "candidateWaitMs=" + (SystemClock.elapsedRealtime() - shown));
+                LLMTranslate.translateAsync(getApplicationContext(), raw, sentence, alternative, src, dst, gap, id, result -> {
+                    if (result == null) translateWithGoogle(id, display, sentence);
+                    else {
+                        Log.i(TAG, "endToResultMs=" + (SystemClock.elapsedRealtime() - detected));
+                        applyTranslation(id, display, sentence, result);
+                    }
+                }, result -> applyTranslation(id, display, sentence, result));
+            });
         } else translateWithGoogle(id, display, sentence);
     }
 
@@ -889,6 +908,7 @@ public class AudioCaptureService extends Service {
                 || !LLMTranslate.isSimplifiedChinese(LANGUAGE.DST)
                 || !ThaiCandidate.worthRetry(text, joined != null, queueMs, now - start)
                 || (joined == null && original.length == audio.length)
+                || !ThaiCandidate.fitsBudget(audio.length, joined == null ? original.length : joined.length, now - start)
                 || CloudAsr.isEnabled(this) || !LLMTranslate.prefs(this).getBoolean(LLMTranslate.KEY_CORRECTION, true)
                 || !LLMTranslate.isEnabled(this)) return "";
         try {

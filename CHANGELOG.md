@@ -4,6 +4,14 @@ All notable changes to **LiveWhisper** (`main`) and **CB's Whispers** (`thai`) a
 
 ---
 
+## [v1.2.2] - 2026-12-14
+### Changed
+- `thai`：首次识别后优先提交原文，保留短句合并。疑难句仅等待本地备选最多 350 ms，超时按主句翻译，忽略迟到结果；按首次耗时和采样长度预估补识别成本，跳过高开销片段，缩小触发范围（`AudioCaptureService.java`、`ThaiCandidate.java`）。
+- 离线泰语断句静音调整为 400 ms，长句从 4 秒起寻找停顿，保留 6.5 秒连续讲话保护；实时 Zipformer 使用 3 线程。云端断句、手动精听和翻译池不变。
+- 增加等待预算及耗时预估测试（`ThaiCandidateTest.java`），`app/build.gradle` 升至 1.2.2（versionCode 15）。
+
+---
+
 ## [v1.2.1] - 2026-12-14
 ### Changed
 - `thai`：开启智能纠错的离线泰中大模型字幕对疑难句最多补识别一次。连续讲话强制断开后尝试带前句解码，按时间戳与句首对齐。积压、超时或对齐失败沿用原文（`AudioCaptureService.java`、`SpeechWindow.java`）。

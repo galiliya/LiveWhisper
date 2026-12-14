@@ -56,6 +56,18 @@ public class ThaiCandidateTest {
         assertNull(w.continuation(370000, false));
     }
 
+    @Test public void retryDeadlineAndNativeCost() {
+        assertEquals(350, ThaiCandidate.remaining(1000, 1000));
+        assertEquals(1, ThaiCandidate.remaining(1000, 1349));
+        assertEquals(0, ThaiCandidate.remaining(1000, 1350));
+        assertEquals(0, ThaiCandidate.remaining(1000, 2000));
+        assertTrue(ThaiCandidate.fitsBudget(32000, 64000, 175));
+        assertFalse(ThaiCandidate.fitsBudget(32000, 64000, 176));
+        assertFalse(ThaiCandidate.fitsBudget(81216, 192000, 861));
+        assertFalse(ThaiCandidate.fitsBudget(0, 0, 0));
+        assertFalse(ThaiCandidate.worthRetry("อันนี้ของผมเองครับ", true, 0, 100));
+    }
+
     @Test public void skipSlowAndOrdinarySegments() {
         String s = "วันนี้อากาศดีมากครับ";
         assertFalse(ThaiCandidate.worthRetry(s,false,0,100));

@@ -7,7 +7,18 @@ import java.util.regex.Pattern;
 final class ThaiCandidate {
     static final String LABEL = "\n【同句备选，仅用于消歧】\n";
     private static final Pattern NAME = Pattern.compile("(?:พี่|น้อง)(?:คอป(?:เตอร์)?|ท็อป|แบงค์|แบงก์|กาย|โบนัส|ฟิล์ม|กัน)");
-    private static final Pattern RISK = Pattern.compile("พี่คอป|พี่ท็อป|เหมือนกว่า|ฝาก.{1,25}ให้|ของ.{1,30}ของ|(.{5,16})\\1\\1");
+    private static final Pattern RISK = Pattern.compile("พี่คอป|พี่ท็อป|เหมือนกว่า|ฝาก.{1,25}ให้|ของ.{1,30}ของ");
+    static final long WAIT_MS = 350;
+
+    static long remaining(long ready, long now) {
+        return Math.max(0, WAIT_MS - (now - ready));
+    }
+
+    // A native decode cannot be interrupted safely. Skip likely overruns before starting.
+    static boolean fitsBudget(int firstSamples, int retrySamples, long firstMs) {
+        return firstSamples > 0 && retrySamples > 0 && firstMs * retrySamples <= WAIT_MS * firstSamples;
+    }
+
     private static final Pattern FACT = Pattern.compile("ไม่|เปลี่ยน|ยืม|ฝาก|กว่า|[0-9๐-๙]+");
     final String primary, alternative;
 
@@ -18,8 +29,7 @@ final class ThaiCandidate {
 
     static boolean worthRetry(String text, boolean continuous, long queueMs, long elapsedMs) {
         if (queueMs >= 200 || text.length() < 10 || text.length() > 180 || !SpeechJoiner.thai(text)) return false;
-        boolean relationship = NAME.matcher(text).find() || text.contains("กว่า") || text.contains("ของ")
-                || text.contains("ฝาก") || text.contains("ยืม");
+        boolean relationship = NAME.matcher(text).find() || RISK.matcher(text).find();
         if (continuous && relationship) return elapsedMs < 950;
         return elapsedMs < 650 && RISK.matcher(text).find();
     }
