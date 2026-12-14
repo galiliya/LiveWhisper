@@ -277,7 +277,7 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
         return "";
     }
 
-    static void translateAsync(Context c, String rawSource, String text, String src, String dst, long gapMs, long subtitleId,
+    static void translateAsync(Context c, String rawSource, String text, String alternative, String src, String dst, long gapMs, long subtitleId,
                                Callback cb, Callback correction) {
         final long generation = session;
         final TranslationDiagnostics stats = diagnostics;
@@ -286,14 +286,19 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
         SharedPreferences p = prefs(c);
         final List<Profile> profiles = loadProfiles(c);
         boolean thaiChinese = isSimplifiedChinese(dst) && SpeechJoiner.thai(rawSource);
+        ThaiCandidate pair = ThaiCandidate.resolve(rawSource, thaiChinese ? alternative : "");
         String terms = p.getString("llm_glossary", DEFAULT_GLOSSARY).trim();
         if (thaiChinese) {
             if (terms.equals(DEFAULT_GLOSSARY)) terms = "บาท=泰铢；ทุ่ม=晚上整点；ค่ะ/ครับ=语气词";
-            terms += NameLexicon.hints(c, rawSource);
+            terms += NameLexicon.hints(c, pair.primary);
+            if (!pair.primary.equals(rawSource)) terms += "\n有称呼识别冲突，เขา 用中性代词或省略，不能从上下文补名字。";
+            if (!pair.alternative.isEmpty()) terms += "\n同句备选仅供消歧，不能拼接或单独翻译。不确定时以当前句为准。";
             if (rawSource.contains("แบงค์อาทิตย์ครับ") && !terms.contains("แบงค์อาทิตย์="))
                 terms += "\n自我介绍时 แบงค์อาทิตย์ 指 Bank Artit，作为完整人名。";
         }
-        final String source = thaiChinese ? SpeechJoiner.forTranslation(rawSource) : text.trim();
+        final String source = thaiChinese ? SpeechJoiner.forTranslation(pair.primary)
+                + (pair.alternative.isEmpty() ? "" : ThaiCandidate.LABEL + SpeechJoiner.forTranslation(
+                        ThaiScene.separateOwners(pair.alternative))) : text.trim();
         boolean unfinished = SpeechJoiner.incomplete(rawSource, src);
         boolean enabled = p.getBoolean(KEY_CORRECTION, true) && profiles.stream().filter(Profile::isReady).limit(2).count() == 2;
         CompletableFuture<String> follow = enabled && thaiChinese
@@ -319,7 +324,7 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
         if (thaiChinese) {
             int mode = ThaiScene.resolve(p.getInt(ThaiScene.MODE, ThaiScene.AUTO), rawSource, contextSnapshot);
             Log.i(TAG, "scene=" + mode);
-            terms += ThaiScene.hints(mode, rawSource, contextSnapshot);
+            terms += ThaiScene.hints(mode, pair.primary, contextSnapshot);
             if ("th".equals(src) && p.getBoolean(ThaiScene.DUAL, false) && ThaiScene.mixed(rawSource, contextSnapshot))
                 SubtitleReview.tryEnglish(c, subtitleId);
         }
@@ -615,8 +620,11 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
             terms += NameLexicon.hints(context, source);
             if (SpeechJoiner.thai(source)) terms += ThaiScene.hints(prefs(context).getInt(ThaiScene.MODE, 0), source, before);
         }
+        JSONArray choices = new JSONArray();
+        for (String candidate : candidates) choices.put(isSimplifiedChinese(entry.dst)
+                ? ThaiScene.separateOwners(candidate) : candidate);
         JSONObject input = new JSONObject().put("上文参考", new JSONArray(before))
-                .put("当前句候选", new JSONArray(candidates)).put("后文参考", new JSONArray(after));
+                .put("当前句候选", choices).put("后文参考", new JSONArray(after));
         if (!name.isEmpty()) input.put("用户确认的人名", name);
         CallResult result = translateSync(profile.baseUrl, profile.model, profile.apiKey, terms,
                 source, source.matches("[A-Za-z ,.!?'’-]+") ? "en" : entry.src, entry.dst, before, false, input);
@@ -651,6 +659,8 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
             boolean thaiInput = SpeechJoiner.thai(text);
             String systemPrompt = buildSystemPrompt(thaiInput ? "th" : src, dst, glossary);
             int boundary = text.indexOf("\n【后文参考");
+            int candidate = text.indexOf(ThaiCandidate.LABEL);
+            if (candidate >= 0 && (boundary < 0 || candidate < boundary)) boundary = candidate;
             String current = boundary < 0 ? text : text.substring(0, boundary);
             ThaiMediaTerms media = isSimplifiedChinese(dst) ? new ThaiMediaTerms(current, contextLines) : null;
             if (media != null) {
@@ -660,7 +670,7 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
                 if (thaiInput) {
                     systemPrompt += "\n按话题理解省略和玩笑，保留疑问语气。พี่ 不必总译哥哥。未说完用省略号，勿补全。"
                             + "同一人的重复称呼可合并。只使用当前句出现的人名，不能从上文添加人物。泰文数字转阿拉伯数字。";
-                    systemPrompt += "\n" + TranslationQuality.thaiHints(current);
+                    systemPrompt += "\n" + TranslationQuality.thaiHints(current) + ThaiCandidate.hints(current);
                     if (current.contains("ตอนนี้ขาด") && contextLines != null && contextLines.stream().anyMatch(line -> line.contains("ขาดใคร")))
                         systemPrompt += "上文问还缺谁，当前承接人员到场话题。";
                     if (contextLines != null && contextLines.stream().anyMatch(line -> line.contains("ขาดใคร"))

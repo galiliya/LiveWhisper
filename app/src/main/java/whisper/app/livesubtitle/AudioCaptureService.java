@@ -90,7 +90,7 @@ public class AudioCaptureService extends Service {
         if (pendingPrefix != null) {
             String text = pendingPrefix;
             pendingPrefix = null;
-            dispatch(text, prefixDetected, prefixGap, prefixClip);
+            dispatch(text, prefixDetected, prefixGap, prefixClip, "");
         }
     };
     private String lastAsrText = "";
@@ -656,7 +656,7 @@ public class AudioCaptureService extends Service {
                 vad.flush();
                 Log.i(TAG, "continuousSpeechFlush");
             }
-            drainSegments(worker, totalSamples, vadOffset, window, range);
+            drainSegments(worker, totalSamples, vadOffset, window, range, forced);
             if (forced) {
                 // Flush drains the native buffer but does not clear Silero's active speech state.
                 vad.reset();
@@ -665,12 +665,12 @@ public class AudioCaptureService extends Service {
         }
         if ((serviceStopping || !RECOGNIZING_STATUS.IS_RECOGNIZING) && !worker.isShutdown()) {
             vad.flush();
-            drainSegments(worker, totalSamples, vadOffset, window, range);
+            drainSegments(worker, totalSamples, vadOffset, window, range, false);
         }
         Log.i(TAG, "processSamples finished");
     }
 
-    private void drainSegments(ExecutorService worker, long totalSamples, long vadOffset, SpeechWindow window, ReviewAudio.Range range) {
+    private void drainSegments(ExecutorService worker, long totalSamples, long vadOffset, SpeechWindow window, ReviewAudio.Range range, boolean forced) {
         while (!vad.empty() && !worker.isShutdown()) {
             SpeechSegment segment = vad.front();
             vad.pop();
@@ -680,6 +680,7 @@ public class AudioCaptureService extends Service {
             long end = onset + segment.getSamples().length;
             ReviewAudio.Clip clip = range == null ? null : range.clip(onset, end);
             float[] audio = window == null ? segment.getSamples() : window.extend(onset, segment.getSamples());
+            float[] continuation = window == null ? null : window.continuation(onset, forced && vad.empty());
             long tailMs = Math.max(0, totalSamples - end) * 1000 / sampleRate;
             try {
                 worker.execute(() -> {
@@ -690,9 +691,11 @@ public class AudioCaptureService extends Service {
                         Log.i(TAG, "audioMs=" + segment.getSamples().length * 1000L / sampleRate + " tailMs=" + tailMs
                                 + " asrQueueMs=" + (start - queued) + " asrMs=" + (SystemClock.elapsedRealtime() - start));
                         if (text.isEmpty() || shouldSkipNoiseOrDuplicate(text)) return;
+                        String alternative = retryThai(text, audio, segment.getSamples(), continuation,
+                                onset, start, start - queued);
                         main.post(() -> {
                             if (recognitionExecutor == worker || serviceStopping) {
-                                acceptText(text, onset, end, queued - tailMs, clip);
+                                acceptText(text, onset, end, queued - tailMs, clip, alternative);
                             }
                         });
                     } catch (Exception e) {
@@ -705,7 +708,7 @@ public class AudioCaptureService extends Service {
         }
     }
 
-    private void acceptText(String text, long start, long end, long detected, ReviewAudio.Clip clip) {
+    private void acceptText(String text, long start, long end, long detected, ReviewAudio.Clip clip, String alternative) {
         if (!create_overlay_translation_text.current(captureSession)) return;
         main.removeCallbacks(flushPrefix);
         long gap = lastSpeechEnd < 0 ? -1 : (start - lastSpeechEnd) * 1000 / sampleRate;
@@ -713,6 +716,7 @@ public class AudioCaptureService extends Service {
         boolean joined = false;
         if (pendingPrefix != null) {
             if (SpeechJoiner.canJoin(text, (start - prefixEnd) * 1000 / sampleRate)) {
+                if (!alternative.isEmpty()) alternative = pendingPrefix + " " + alternative;
                 text = pendingPrefix + " " + text;
                 gap = prefixGap;
                 clip = prefixClip == null || clip == null || prefixClip.store != clip.store ? null
@@ -737,10 +741,10 @@ public class AudioCaptureService extends Service {
                     main.postDelayed(flushPrefix, 600 - delay);
                 else flushPrefix.run();
             }, delay);
-        } else dispatch(text, detected, gap, clip);
+        } else dispatch(text, detected, gap, clip, alternative);
     }
 
-    private void dispatch(String raw, long detected, long gap, ReviewAudio.Clip clip) {
+    private void dispatch(String raw, long detected, long gap, ReviewAudio.Clip clip, String alternative) {
         if (!create_overlay_translation_text.current(captureSession)) return;
         String display = raw.substring(0, 1).toUpperCase() + raw.substring(1);
         if (!serviceStopping) {
@@ -757,7 +761,7 @@ public class AudioCaptureService extends Service {
         long id = create_overlay_translation_text.createPendingSubtitle(captureSession, display, clip);
         String sentence = isChineseDst() ? NameLexicon.apply(getApplicationContext(), display) : display;
         if (LLMTranslate.isEnabled(getApplicationContext())) {
-            LLMTranslate.translateAsync(getApplicationContext(), raw, sentence, LANGUAGE.SRC, LANGUAGE.DST, gap, id, result -> {
+            LLMTranslate.translateAsync(getApplicationContext(), raw, sentence, alternative, LANGUAGE.SRC, LANGUAGE.DST, gap, id, result -> {
                 if (result == null) translateWithGoogle(id, display, sentence);
                 else {
                     Log.i(TAG, "endToResultMs=" + (SystemClock.elapsedRealtime() - detected));
@@ -874,6 +878,33 @@ public class AudioCaptureService extends Service {
             return "";
         }
 
+        OfflineRecognizerResult result = decodeLocal(localAudio);
+        return result == null ? "" : result.getText();
+    }
+
+    private String retryThai(String text, float[] audio, float[] original, float[] joined,
+                             long onset, long start, long queueMs) {
+        long now = SystemClock.elapsedRealtime();
+        if (serviceStopping || latestOnset != onset || !"th".equals(LANGUAGE.SRC)
+                || !LLMTranslate.isSimplifiedChinese(LANGUAGE.DST)
+                || !ThaiCandidate.worthRetry(text, joined != null, queueMs, now - start)
+                || (joined == null && original.length == audio.length)
+                || CloudAsr.isEnabled(this) || !LLMTranslate.prefs(this).getBoolean(LLMTranslate.KEY_CORRECTION, true)
+                || !LLMTranslate.isEnabled(this)) return "";
+        try {
+            OfflineRecognizerResult result = decodeLocal(joined == null ? original : joined);
+            if (result == null) return "";
+            String alt = joined == null ? cleanText(result.getText()) : ThaiCandidate.align(text,
+                    result.getTokens(), result.getTimestamps(), joined.length - audio.length);
+            Log.i(TAG, "localRetryMs=" + (SystemClock.elapsedRealtime() - now) + " continuous=" + (joined != null));
+            return alt;
+        } catch (RuntimeException unavailable) {
+            Log.w(TAG, "Skipping optional Thai candidate");
+            return "";
+        }
+    }
+
+    private OfflineRecognizerResult decodeLocal(float[] localAudio) {
         OfflineStream stream = null;
 
         try {
@@ -894,24 +925,22 @@ public class AudioCaptureService extends Service {
             }
 
             if (Thread.currentThread().isInterrupted()) {
-                return "";
+                return null;
             }
 
             stream.acceptWaveform(prepareSamplesForAsr(localAudio), sampleRate);
 
             if (Thread.currentThread().isInterrupted()) {
-                return "";
+                return null;
             }
 
             offlineRecognizer.decode(stream);
 
             if (Thread.currentThread().isInterrupted()) {
-                return "";
+                return null;
             }
 
-            OfflineRecognizerResult result = offlineRecognizer.getResult(stream);
-
-            return result.getText();
+            return offlineRecognizer.getResult(stream);
 
         } finally {
             if (stream != null) {
