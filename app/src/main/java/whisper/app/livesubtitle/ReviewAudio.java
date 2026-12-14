@@ -20,8 +20,15 @@ final class ReviewAudio {
     private volatile boolean stopped, cleared;
     private volatile long saved;
     private long next;
+    private final long capacity;
+    private volatile long oldest;
+    ReviewAudio(File dir, long capacity) {
+        if (capacity <= 0) throw new IllegalArgumentException();
+        this.dir = dir;
+        this.capacity = capacity;
+    }
 
-    ReviewAudio(File dir) { this.dir = dir; }
+    ReviewAudio(File dir) { this(dir, RATE * 1800L); }
 
     static final class Clip {
         final ReviewAudio store;
@@ -33,14 +40,17 @@ final class ReviewAudio {
             this.onset = onset;
             this.offset = offset;
         }
-        boolean ready() { return !store.cleared && start >= 0 && end > start && end <= store.saved; }
+        boolean ready() { return !store.cleared && start >= store.oldest && end > start && end <= store.saved; }
         short[] read() throws IOException {
             if (!ready() || end - start > 60 * RATE) throw new IOException();
             FileChannel ch = store.channel;
             if (ch == null) throw new IOException();
             short[] pcm = new short[(int)(end - start)];
             ByteBuffer b = ByteBuffer.allocate(2 * pcm.length).order(ByteOrder.LITTLE_ENDIAN);
-            while (b.hasRemaining()) if (ch.read(b, 2 * start + b.position()) <= 0) throw new IOException();
+            synchronized (store) {
+                if (!ready()) throw new IOException();
+                store.transfer(b, start, false);
+            }
             b.flip();
             b.asShortBuffer().get(pcm);
             int from = quietEdge(pcm, (int)(onset - start), -1);
@@ -91,7 +101,17 @@ final class ReviewAudio {
         }
     }
 
-    private void write(short[] pcm) {
+    private void transfer(ByteBuffer bytes, long start, boolean writing) throws IOException {
+        long size = capacity * 2;
+        while (bytes.position() < bytes.capacity()) {
+            long pos = (2 * start + bytes.position()) % size;
+            bytes.limit((int)Math.min(bytes.capacity(), bytes.position() + size - pos));
+            int count = writing ? channel.write(bytes, pos) : channel.read(bytes, pos);
+            if (count <= 0) throw new IOException();
+        }
+    }
+
+    private synchronized void write(short[] pcm) {
         if (cleared || stopped) return;
         try {
             if (channel == null) {
@@ -102,7 +122,8 @@ final class ReviewAudio {
             if (saved % RATE < pcm.length && dir.getUsableSpace() < 64L * 1024 * 1024) throw new IOException();
             ByteBuffer bytes = ByteBuffer.allocate(2 * pcm.length).order(ByteOrder.LITTLE_ENDIAN);
             bytes.asShortBuffer().put(pcm);
-            while (bytes.hasRemaining()) channel.write(bytes);
+            oldest = Math.max(0L, saved + pcm.length - capacity);
+            transfer(bytes, saved, true);
             saved += pcm.length;
         } catch (IOException | SecurityException | UnsupportedOperationException failure) {
             stopped = true;

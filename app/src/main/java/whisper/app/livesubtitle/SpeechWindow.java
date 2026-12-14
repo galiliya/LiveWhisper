@@ -17,6 +17,10 @@ final class SpeechWindow {
         return joined;
     }
 
+    float[] recent(int count) {
+        return copy(Math.max(consumed, written - count), written);
+    }
+
     void append(float[] chunk) {
         int at = (int) (written % ring.length);
         int first = Math.min(chunk.length, ring.length - at);

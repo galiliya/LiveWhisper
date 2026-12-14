@@ -67,8 +67,8 @@ public class create_overlay_translation_text extends Service {
 
     private static boolean bilingual = true;
     private static boolean autoFollow = true;
-    private static volatile long sessionId;
-    static final SubtitleHistory HISTORY = new SubtitleHistory();
+    private static View previewRow;
+    static final SubtitleHistory HISTORY = LiveSession.history;
     private static final int MAX_ITEMS = 60;
     public static final String KEY_FONT_SIZE = "overlay_font_size"; // 0=小, 1=标准, 2=大
     private static final java.util.concurrent.atomic.AtomicLong NEXT_SUBTITLE_ID = new java.util.concurrent.atomic.AtomicLong(1L);
@@ -111,6 +111,7 @@ public class create_overlay_translation_text extends Service {
 
     @Override
     public void onDestroy() {
+        clearPreview();
         super.onDestroy();
         removeUnlockPill();
         isLocked = false;
@@ -509,21 +510,53 @@ public class create_overlay_translation_text extends Service {
         });
     }
 
-    static long beginSession() {
-        sessionId++;
-        LLMTranslate.beginSession();
-        clearSubtitles();
-        return sessionId;
+    static boolean current(long id) { return LiveSession.current(id); }
+
+    static void clearPreview() {
+        if (previewRow != null && previewRow.getParent() instanceof android.view.ViewGroup)
+            ((android.view.ViewGroup) previewRow.getParent()).removeView(previewRow);
+        previewRow = null;
+        if (overlay_placeholder != null && overlay_subtitle_list != null
+                && overlay_subtitle_list.getChildCount() == 1) overlay_placeholder.setVisibility(View.VISIBLE);
     }
 
-    static boolean current(long id) { return id == sessionId; }
+    private static int previewEpoch;
+    static boolean hasPreview(int epoch) {
+        return previewRow != null && previewEpoch == epoch;
+    }
 
-    static long createPendingSubtitle(long session, String source, ReviewAudio.Clip clip) {
+    static void preview(int epoch, String text) {
+        if (overlay_subtitle_list == null) return;
+        clearPreview();
+        Context c = overlay_subtitle_list.getContext();
+        previewEpoch = epoch;
+        previewRow = LayoutInflater.from(c).inflate(R.layout.item_overlay_subtitle, overlay_subtitle_list, false);
+        previewRow.findViewById(R.id.text_subtitle_src).setVisibility(View.GONE);
+        TextView dst = previewRow.findViewById(R.id.text_subtitle_dst);
+        dst.setText("≈ " + text + "…");
+        dst.setTextColor(c.getColor(R.color.text_muted));
+        dst.setTextSize(TypedValue.COMPLEX_UNIT_SP, fontSizes(c)[0]);
+        overlay_placeholder.setVisibility(View.GONE);
+        overlay_subtitle_list.addView(previewRow);
+        View pending = previewRow;
+        pending.postDelayed(() -> {
+            if (pending == previewRow) clearPreview();
+        }, 6000);
+        scrollOrShowPill();
+    }
+
+    static long createPendingSubtitle(long session, String source, ReviewAudio.Clip clip, int previewId) {
         final long id = NEXT_SUBTITLE_ID.getAndIncrement();
         final String src = source == null ? "" : source;
         SubtitleHistory.Entry entry = new SubtitleHistory.Entry(id, src, LANGUAGE.SRC, LANGUAGE.DST, clip);
         new Handler(Looper.getMainLooper()).post(() -> {
             if (!current(session)) return;
+            // Promote only the matching temporary row; never copy its text into history.
+            View existing = hasPreview(previewId) ? previewRow : null;
+            if (existing != null) {
+                previewRow = null;
+                overlay_subtitle_list.removeView(existing);
+            }
             HISTORY.add(entry);
             SubtitleReview.added(entry);
             if (instance == null) return;
@@ -537,7 +570,7 @@ public class create_overlay_translation_text extends Service {
 
             downgradeExistingItems(context, sz);
 
-            View item = LayoutInflater.from(context).inflate(R.layout.item_overlay_subtitle, overlay_subtitle_list, false);
+            View item = existing != null ? existing : LayoutInflater.from(context).inflate(R.layout.item_overlay_subtitle, overlay_subtitle_list, false);
             item.setTag(id);
             item.setOnClickListener(v -> SubtitleReview.open(context, entry));
             TextView srcView = item.findViewById(R.id.text_subtitle_src);
@@ -545,7 +578,7 @@ public class create_overlay_translation_text extends Service {
             srcView.setText(src);
             srcView.setTextSize(TypedValue.COMPLEX_UNIT_SP, sz[2]);
             srcView.setVisibility(bilingual && !src.isEmpty() ? View.VISIBLE : View.GONE);
-            dstView.setText("…");
+            if (existing == null) dstView.setText("…");
             dstView.setTextSize(TypedValue.COMPLEX_UNIT_SP, sz[0]);
             dstView.setTextColor(context.getColor(R.color.text_muted));
 
@@ -590,7 +623,7 @@ public class create_overlay_translation_text extends Service {
                 Object tag = child.getTag();
                 if (tag instanceof Long && ((Long) tag) == id) {
                     TextView dstView = child.findViewById(R.id.text_subtitle_dst);
-                    if (dstView != null && "…".contentEquals(dstView.getText())) {
+                    if (dstView != null && ("…".contentEquals(dstView.getText()) || dstView.getText().toString().startsWith("≈ "))) {
                         dstView.setText(R.string.overlay_translate_failed);
                         dstView.setTextColor(context.getColor(R.color.text_muted));
                         dstView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
@@ -646,8 +679,7 @@ public class create_overlay_translation_text extends Service {
 
     public static void clearSubtitles() {
         Runnable clear = () -> {
-            SubtitleReview.reset();
-            HISTORY.clear();
+            clearPreview();
             if (overlay_subtitle_list != null) {
                 overlay_subtitle_list.removeAllViews();
                 if (overlay_placeholder != null) {

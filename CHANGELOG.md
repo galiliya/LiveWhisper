@@ -4,6 +4,12 @@ All notable changes to **LiveWhisper** (`main`) and **CB's Whispers** (`thai`) a
 
 ---
 
+## [v1.2.3] - 2026-12-14
+- thai：保留独立短答，按音频边界、音高变化和后句活动决定合并；限制积压、慢云识别退避、单配置首译检查（AudioCaptureService、LiveSpeech、CloudAsr、LLMTranslate）。
+- thai：新增可选长句临时中文预览，同一字幕行转正、隔离历史；拆分会话状态，暂停收尾，原声滚动缓存（SpeechWindow、LiveSession、MainActivity、create_overlay_mic_button、create_overlay_translation_text、ReviewAudio、SubtitleReview、dialog_translation_settings.xml、strings.xml、RECOGNIZING_STATUS）。更新单测与 app/build.gradle。
+
+---
+
 ## [v1.2.2] - 2026-12-14
 ### Changed
 - `thai`：首次识别后优先提交原文，保留短句合并。疑难句仅等待本地备选最多 350 ms，超时按主句翻译，忽略迟到结果；按首次耗时和采样长度预估补识别成本，跳过高开销片段，缩小触发范围（`AudioCaptureService.java`、`ThaiCandidate.java`）。

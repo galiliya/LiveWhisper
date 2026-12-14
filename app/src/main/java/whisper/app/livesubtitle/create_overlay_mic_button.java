@@ -42,33 +42,33 @@ public class create_overlay_mic_button extends Service {
             stop_create_overlay_translation_text();
             RECOGNIZING_STATUS.IS_RECOGNIZING = false;
             RECOGNIZING_STATUS.STRING = "RECOGNIZING_STATUS.IS_RECOGNIZING = " + RECOGNIZING_STATUS.IS_RECOGNIZING;
-            MainActivity.textview_recognizing.setText(RECOGNIZING_STATUS.STRING);
+            if (MainActivity.textview_recognizing != null) MainActivity.textview_recognizing.setText(RECOGNIZING_STATUS.STRING);
             MIC_BUTTON_STATUS.IS_OVERLAYING = false;
             MIC_BUTTON_STATUS.STRING = "MIC_BUTTON_STATUS.IS_OVERLAYING = " + MIC_BUTTON_STATUS.IS_OVERLAYING;
-            MainActivity.textview_overlaying.setText(MIC_BUTTON_STATUS.STRING);
-            MainActivity.textview_debug.setText("");
+            if (MainActivity.textview_overlaying != null) MainActivity.textview_overlaying.setText(MIC_BUTTON_STATUS.STRING);
+            if (MainActivity.textview_debug != null) MainActivity.textview_debug.setText("");
             VOICE_TEXT.STRING = "";
             TRANSLATION_TEXT.STRING = "";
-            MainActivity.voice_text.setText("");
-            MainActivity.voice_text.setHint("Recognized words");
-            MainActivity.full_voice_text.setText("");
-            MainActivity.full_voice_text.setHint("Recognized sentences");
+            if (MainActivity.voice_text != null) MainActivity.voice_text.setText("");
+            if (MainActivity.voice_text != null) MainActivity.voice_text.setHint("Recognized words");
+            if (MainActivity.full_voice_text != null) MainActivity.full_voice_text.setText("");
+            if (MainActivity.full_voice_text != null) MainActivity.full_voice_text.setHint("Recognized sentences");
             MainActivity.setNotifVolume(MainActivity.mStreamVolume, 0);
             create_overlay_translation_text.clearSubtitles();
             if (create_overlay_mic_button.mic_button != null) {
                 create_overlay_mic_button.mic_button.setVisibility(View.INVISIBLE);
             }
         }
-        MainActivity.textview_debug.setText("");
+        if (MainActivity.textview_debug != null) MainActivity.textview_debug.setText("");
         VOICE_TEXT.STRING = "";
         TRANSLATION_TEXT.STRING = "";
-        MainActivity.voice_text.setText("");
+        if (MainActivity.voice_text != null) MainActivity.voice_text.setText("");
         RECOGNIZING_STATUS.STRING = "RECOGNIZING_STATUS.IS_RECOGNIZING = " + RECOGNIZING_STATUS.IS_RECOGNIZING;
-        MainActivity.textview_recognizing.setText(RECOGNIZING_STATUS.STRING);
+        if (MainActivity.textview_recognizing != null) MainActivity.textview_recognizing.setText(RECOGNIZING_STATUS.STRING);
         MIC_BUTTON_STATUS.STRING = "MIC_BUTTON_STATUS.IS_OVERLAYING = " + MIC_BUTTON_STATUS.IS_OVERLAYING;
-        MainActivity.textview_overlaying.setText(MIC_BUTTON_STATUS.STRING);
+        if (MainActivity.textview_overlaying != null) MainActivity.textview_overlaying.setText(MIC_BUTTON_STATUS.STRING);
         String hints = "Recognized words";
-        MainActivity.voice_text.setHint(hints);
+        if (MainActivity.voice_text != null) MainActivity.voice_text.setHint(hints);
     }
 
     private void create_mic_button() {
@@ -97,11 +97,11 @@ public class create_overlay_mic_button extends Service {
                     public void onClick(View v) {
                         RECOGNIZING_STATUS.IS_RECOGNIZING = !RECOGNIZING_STATUS.IS_RECOGNIZING;
                         RECOGNIZING_STATUS.STRING = "RECOGNIZING_STATUS.IS_RECOGNIZING = " + RECOGNIZING_STATUS.IS_RECOGNIZING;
-                        MainActivity.textview_recognizing.setText(RECOGNIZING_STATUS.STRING);
+                        if (MainActivity.textview_recognizing != null) MainActivity.textview_recognizing.setText(RECOGNIZING_STATUS.STRING);
                         MIC_BUTTON_STATUS.STRING = "MIC_BUTTON_STATUS.IS_OVERLAYING = " + MIC_BUTTON_STATUS.IS_OVERLAYING;
-                        MainActivity.textview_overlaying.setText(MIC_BUTTON_STATUS.STRING);
-                        MainActivity.textview_debug.setText("");
-                        MainActivity.textview_output_messages.setText("");
+                        if (MainActivity.textview_overlaying != null) MainActivity.textview_overlaying.setText(MIC_BUTTON_STATUS.STRING);
+                        if (MainActivity.textview_debug != null) MainActivity.textview_debug.setText("");
+                        if (MainActivity.textview_output_messages != null) MainActivity.textview_output_messages.setText("");
                         if (!RECOGNIZING_STATUS.IS_RECOGNIZING) {
                             stop_voice_recognizer();
                             mic_button.setImageResource(R.drawable.ic_mic_black_off);
@@ -109,8 +109,8 @@ public class create_overlay_mic_button extends Service {
                             VOICE_TEXT.STRING = "";
                             TRANSLATION_TEXT.STRING = "";
                             create_overlay_translation_text.clearSubtitles();
-                            MainActivity.voice_text.setText("");
-                            MainActivity.full_voice_text.setText("");
+                            if (MainActivity.voice_text != null) MainActivity.voice_text.setText("");
+                            if (MainActivity.full_voice_text != null) MainActivity.full_voice_text.setText("");
                             //MainActivity.setNotifVolume(MainActivity.mStreamVolume, AudioManager.FLAG_REMOVE_SOUND_AND_VIBRATE);
                             MainActivity.setNotifVolume(MainActivity.mStreamVolume, 0);
                         } else {

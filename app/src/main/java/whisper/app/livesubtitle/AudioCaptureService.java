@@ -73,7 +73,13 @@ public class AudioCaptureService extends Service {
     private Thread recordingThread;
     private static final int sampleRate = 16000;
     private ExecutorService initializationExecutor;
-    private ExecutorService recognitionExecutor;
+    private volatile ExecutorService recognitionExecutor;
+    private volatile int previewEpoch;
+    private volatile long activeStart = -1;
+    private boolean retiringWorker;
+    private final LiveSpeech liveSpeech = new LiveSpeech();
+    private volatile long skipCloudUntil;
+    private static final String DROP = "drop=";
     private ExecutorService translationExecutor;
     private volatile boolean serviceStopping = false;
     private OfflineRecognizer offlineRecognizer;
@@ -91,11 +97,10 @@ public class AudioCaptureService extends Service {
         if (pendingPrefix != null) {
             String text = pendingPrefix;
             pendingPrefix = null;
-            dispatch(text, prefixDetected, prefixGap, prefixClip, CompletableFuture.completedFuture(""));
+            dispatch(text, prefixDetected, prefixGap, prefixClip, CompletableFuture.completedFuture(""), -1);
         }
     };
-    private String lastAsrText = "";
-    private long lastAsrTimeMs = 0L;
+    private long previousEnd = -1;
     //private String lastVoiceString = "";
     //private String TRANSLATION_TEXT.STRING = "";
 
@@ -114,9 +119,9 @@ public class AudioCaptureService extends Service {
         translationExecutor = Executors.newFixedThreadPool(2);
 
         RECOGNIZING_STATUS.STRING = "RECOGNIZING_STATUS.IS_RECOGNIZING = " + RECOGNIZING_STATUS.IS_RECOGNIZING;
-        MainActivity.textview_recognizing.setText(RECOGNIZING_STATUS.STRING);
+        if (MainActivity.textview_recognizing != null) MainActivity.textview_recognizing.setText(RECOGNIZING_STATUS.STRING);
         MIC_BUTTON_STATUS.STRING = "MIC_BUTTON_STATUS.IS_OVERLAYING = " + MIC_BUTTON_STATUS.IS_OVERLAYING;
-        MainActivity.textview_overlaying.setText(MIC_BUTTON_STATUS.STRING);
+        if (MainActivity.textview_overlaying != null) MainActivity.textview_overlaying.setText(MIC_BUTTON_STATUS.STRING);
         // =========================================================
         // ENDPOINT TEST
         // =========================================================
@@ -162,7 +167,7 @@ public class AudioCaptureService extends Service {
         } else if (ACTION_LANGUAGE_CHANGED.equals(action)) {
             restartRecognitionForLanguageChange();
         }
-        return START_STICKY;
+        return START_NOT_STICKY;
     }
 
     @Override
@@ -170,6 +175,8 @@ public class AudioCaptureService extends Service {
         Log.i(TAG, "onDestroy");
 
         serviceStopping = true;
+        previewEpoch++;
+        create_overlay_translation_text.clearPreview();
         RECOGNIZING_STATUS.IS_RECOGNIZING = false;
 
         // =========================================================
@@ -635,6 +642,10 @@ public class AudioCaptureService extends Service {
 
         SpeechJoiner.SpeechLimit limit = "th".equals(LANGUAGE.SRC) ? new SpeechJoiner.SpeechLimit() : null;
         SpeechWindow window = limit != null && !CloudAsr.isEnabled(getApplicationContext()) ? new SpeechWindow() : null;
+        boolean previews = window != null && LLMTranslate.isSimplifiedChinese(LANGUAGE.DST)
+                && LLMTranslate.isEnabled(this) && LLMTranslate.prefs(this).getBoolean(LiveSpeech.PREVIEW, false);
+        int activeSamples = 0, pass = 0;
+        java.util.concurrent.atomic.AtomicReference<String> first = new java.util.concurrent.atomic.AtomicReference<>("");
         long vadOffset = 0;
         long totalSamples = 0;
         while (!Thread.currentThread().isInterrupted() && RECOGNIZING_STATUS.IS_RECOGNIZING && !serviceStopping) {
@@ -659,7 +670,25 @@ public class AudioCaptureService extends Service {
                 vad.flush();
                 Log.i(TAG, "continuousSpeechFlush");
             }
-            drainSegments(worker, totalSamples, vadOffset, window, range, forced);
+            int segmentEpoch = previewEpoch;
+            if (forced || !vad.empty() || !vad.isSpeechDetected()) {
+                if (activeSamples > 0) {
+                    previewEpoch++;
+                }
+                if (previews && pass > 0) first = new java.util.concurrent.atomic.AtomicReference<>("");
+                activeSamples = pass = 0;
+                activeStart = -1;
+            } else {
+                if (activeSamples == 0) activeStart = totalSamples - ret;
+                activeSamples += ret;
+                if (previews && pass < 2 && activeSamples >= (pass == 0 ? 25600 : 38400)) {
+                    java.util.concurrent.ThreadPoolExecutor pool = (java.util.concurrent.ThreadPoolExecutor) worker;
+                    if (pool.getActiveCount() == 0 && pool.getQueue().isEmpty()) {
+                        queuePreview(pool, window.recent(activeSamples + 4096), first, pass++, previewEpoch);
+                    } else pass = 2;
+                }
+            }
+            drainSegments(worker, totalSamples, vadOffset, window, range, forced, segmentEpoch);
             if (forced) {
                 // Flush drains the native buffer but does not clear Silero's active speech state.
                 vad.reset();
@@ -668,15 +697,42 @@ public class AudioCaptureService extends Service {
         }
         if ((serviceStopping || !RECOGNIZING_STATUS.IS_RECOGNIZING) && !worker.isShutdown()) {
             vad.flush();
-            drainSegments(worker, totalSamples, vadOffset, window, range, false);
+            drainSegments(worker, totalSamples, vadOffset, window, range, false, -1);
         }
         Log.i(TAG, "processSamples finished");
     }
 
-    private void drainSegments(ExecutorService worker, long totalSamples, long vadOffset, SpeechWindow window, ReviewAudio.Range range, boolean forced) {
+    private void queuePreview(ExecutorService worker, float[] pcm,
+            java.util.concurrent.atomic.AtomicReference<String> first, int pass, int epoch) {
+        java.util.function.BooleanSupplier active = () -> previewEpoch == epoch && recognitionExecutor == worker
+                && !serviceStopping && RECOGNIZING_STATUS.IS_RECOGNIZING && LiveSession.current(captureSession);
+        try {
+            worker.execute(() -> {
+                if (!active.getAsBoolean() || (pass == 1 && first.get().isEmpty())) return;
+                try {
+                    OfflineRecognizerResult decoded = decodeLocal(pcm);
+                    if (decoded == null || !active.getAsBoolean()) return;
+                    String text = cleanText(decoded.getText());
+                    if (pass == 0) first.set(text);
+                    else {
+                        String prefix = LiveSpeech.stable(first.get(), text);
+                        Log.i(TAG, "previewStable=" + !prefix.isEmpty());
+                        if (!prefix.isEmpty()) LLMTranslate.preview(this, prefix, active, result -> {
+                            Log.i(TAG, "previewShown");
+                            create_overlay_translation_text.preview(epoch, result);
+                        });
+                    }
+                } catch (RuntimeException ignored) { Log.w(TAG, "previewSkipped"); }
+            });
+        } catch (java.util.concurrent.RejectedExecutionException ignored) { }
+    }
+
+    private void drainSegments(ExecutorService worker, long totalSamples, long vadOffset, SpeechWindow window, ReviewAudio.Range range, boolean forced, int epoch) {
         while (!vad.empty() && !worker.isShutdown()) {
             SpeechSegment segment = vad.front();
             vad.pop();
+            int previewId = vad.empty() ? epoch : -1;
+            String language = String.valueOf(LANGUAGE.SRC);
             long queued = SystemClock.elapsedRealtime();
             long onset = vadOffset + segment.getStart();
             latestOnset = onset;
@@ -689,20 +745,28 @@ public class AudioCaptureService extends Service {
                 worker.execute(() -> {
                     try {
                         long start = SystemClock.elapsedRealtime();
-                        if (start - queued > 8000 || !create_overlay_translation_text.current(captureSession)) return;
-                        String text = cleanText(runSecondPass(segment.getSamples(), audio)).trim();
+                        if (!LiveSession.current(captureSession) || !language.equals(LANGUAGE.SRC)) return;
+                        if (start - queued + tailMs > LiveSpeech.MAX_AGE) {
+                            Log.w(TAG, DROP + "asrExpired");
+                            return;
+                        }
+                        String text = cleanText(runSecondPass(segment.getSamples(), audio, start - queued)).trim();
                         Log.i(TAG, "audioMs=" + segment.getSamples().length * 1000L / sampleRate + " tailMs=" + tailMs
                                 + " asrQueueMs=" + (start - queued) + " asrMs=" + (SystemClock.elapsedRealtime() - start));
-                        if (text.isEmpty() || shouldSkipNoiseOrDuplicate(text)) return;
+                        if (text.isEmpty() || shouldSkipNoiseOrDuplicate(text, onset, end)) return;
+                        boolean turn = "th".equals(LANGUAGE.SRC) && liveSpeech.turn(segment.getSamples(),
+                                previousEnd < 0 ? -1 : (onset - previousEnd) / 16);
+                        previousEnd = end;
+                        if (turn) Log.i(TAG, "possibleTurn=true");
                         long ready = SystemClock.elapsedRealtime();
                         CompletableFuture<String> candidate = new CompletableFuture<>();
                         // All completions run on main. Post the original before any optional native work.
                         main.post(() -> {
-                            if (recognitionExecutor == worker || serviceStopping) {
-                                acceptText(text, onset, end, queued - tailMs, clip, candidate, ready);
+                            if ((recognitionExecutor == worker || serviceStopping) && language.equals(LANGUAGE.SRC)) {
+                                acceptText(text, onset, end, queued - tailMs, clip, candidate, ready, turn, previewId);
                             }
                         });
-                        String alternative = retryThai(text, audio, segment.getSamples(), continuation,
+                        String alternative = turn ? "" : retryThai(text, audio, segment.getSamples(), continuation,
                                 onset, start, start - queued);
                         main.post(() -> candidate.complete(ThaiCandidate.remaining(ready,
                                 SystemClock.elapsedRealtime()) > 0 ? alternative : ""));
@@ -717,7 +781,7 @@ public class AudioCaptureService extends Service {
     }
 
     private void acceptText(String text, long start, long end, long detected, ReviewAudio.Clip clip,
-                            CompletableFuture<String> pending, long ready) {
+                            CompletableFuture<String> pending, long ready, boolean turn, int previewId) {
         if (!create_overlay_translation_text.current(captureSession)) return;
         if (!pending.isDone()) main.postDelayed(() -> pending.complete(""),
                 ThaiCandidate.remaining(ready, SystemClock.elapsedRealtime()));
@@ -725,9 +789,10 @@ public class AudioCaptureService extends Service {
         main.removeCallbacks(flushPrefix);
         long gap = lastSpeechEnd < 0 ? -1 : (start - lastSpeechEnd) * 1000 / sampleRate;
         lastSpeechEnd = end;
+        if (turn) gap = -1;
         boolean joined = false;
         if (pendingPrefix != null) {
-            if (SpeechJoiner.canJoin(text, (start - prefixEnd) * 1000 / sampleRate)) {
+            if (!turn && SpeechJoiner.canJoin(text, (start - prefixEnd) * 1000 / sampleRate)) {
                 String prefix = pendingPrefix;
                 candidate = candidate.thenApply(alt -> alt.isEmpty() ? "" : prefix + " " + alt);
                 text = pendingPrefix + " " + text;
@@ -740,7 +805,7 @@ public class AudioCaptureService extends Service {
             } else flushPrefix.run();
         }
         int delay = SpeechJoiner.delay(text, LANGUAGE.SRC);
-        if (!joined && !serviceStopping && delay > 0) {
+        if (!joined && !serviceStopping && !retiringWorker && delay > 0 && !create_overlay_translation_text.hasPreview(previewId)) {
             pendingPrefix = text;
             prefixClip = clip;
             prefixEnd = end;
@@ -750,14 +815,16 @@ public class AudioCaptureService extends Service {
             main.postDelayed(() -> {
                 if (pendingPrefix == null || prefixEnd != end || prefixDetected != detected) return;
                 long next = latestOnset;
-                if (next >= end && next - end <= sampleRate * 650 / 1000 && delay < 600)
-                    main.postDelayed(flushPrefix, 600 - delay);
+                long active = activeStart;
+                if ((active >= end && active - end <= sampleRate) ||
+                        (next >= end && next - end <= sampleRate * 650 / 1000))
+                    main.postDelayed(flushPrefix, 1350 - delay);
                 else flushPrefix.run();
             }, delay);
-        } else dispatch(text, detected, gap, clip, candidate);
+        } else dispatch(text, detected, gap, clip, candidate, previewId);
     }
 
-    private void dispatch(String raw, long detected, long gap, ReviewAudio.Clip clip, CompletableFuture<String> candidate) {
+    private void dispatch(String raw, long detected, long gap, ReviewAudio.Clip clip, CompletableFuture<String> candidate, int previewId) {
         if (!create_overlay_translation_text.current(captureSession)) return;
         String display = raw.substring(0, 1).toUpperCase() + raw.substring(1);
         if (!serviceStopping) {
@@ -771,7 +838,7 @@ public class AudioCaptureService extends Service {
                 MainActivity.full_voice_text.setGravity(Gravity.BOTTOM);
             }
         }
-        long id = create_overlay_translation_text.createPendingSubtitle(captureSession, display, clip);
+        long id = create_overlay_translation_text.createPendingSubtitle(captureSession, display, clip, previewId);
         String sentence = isChineseDst() ? NameLexicon.apply(getApplicationContext(), display) : display;
         if (LLMTranslate.isEnabled(getApplicationContext())) {
             String src = LANGUAGE.SRC, dst = LANGUAGE.DST;
@@ -790,39 +857,10 @@ public class AudioCaptureService extends Service {
         } else translateWithGoogle(id, display, sentence);
     }
 
-    private boolean shouldSkipNoiseOrDuplicate(String text) {
-        if (text == null) return true;
-        String stripped = text.replaceAll("[\\p{Punct}\\s…]+", "").trim();
-        if (stripped.length() <= 1) return true;
-
-        // Skip standalone Thai filler particles / BGM hallucinations.
-        switch (stripped) {
-            case "ครับ":
-            case "ค่ะ":
-            case "คะ":
-            case "นะครับ":
-            case "นะคะ":
-            case "นะ":
-            case "อ่า":
-            case "เอ่อ":
-            case "เออ":
-            case "อืม":
-            case "อือ":
-            case "ฮะ":
-            case "จ้า":
-            case "จ๊ะ":
-                return true;
-            default:
-                break;
-        }
-
-        long now = System.currentTimeMillis();
-        if (stripped.equalsIgnoreCase(lastAsrText) && (now - lastAsrTimeMs) < 4000L) {
-            return true;
-        }
-        lastAsrText = stripped;
-        lastAsrTimeMs = now;
-        return false;
+    private boolean shouldSkipNoiseOrDuplicate(String text, long onset, long end) {
+        String stripped = text.replaceAll("[\\p{Punct}\\s…]+", "");
+        if (stripped.isEmpty()) return true;
+        return liveSpeech.duplicate(stripped, onset, end);
     }
 
     static String cleanText(String text) {
@@ -880,14 +918,16 @@ public class AudioCaptureService extends Service {
         return out;
     }
 
-    private String runSecondPass(float[] samples, float[] localAudio) {
+    private String runSecondPass(float[] samples, float[] localAudio, long queuedMs) {
         if (Thread.currentThread().isInterrupted()) {
             return "";
         }
 
         // Optional cloud high-precision ASR (Groq Whisper); falls back to local on off/error.
-        if (!serviceStopping && CloudAsr.isEnabled(getApplicationContext())) {
+        long now = SystemClock.elapsedRealtime();
+        if (!serviceStopping && RECOGNIZING_STATUS.IS_RECOGNIZING && queuedMs < 300 && now >= skipCloudUntil && CloudAsr.isEnabled(getApplicationContext())) {
             String cloudText = CloudAsr.transcribeSync(getApplicationContext(), prepareSamplesForAsr(samples), LANGUAGE.SRC);
+            if (SystemClock.elapsedRealtime() - now > 1600) skipCloudUntil = now + 15000;
             if (cloudText != null && !cloudText.isEmpty()) {
                 return cloudText;
             }
@@ -904,7 +944,7 @@ public class AudioCaptureService extends Service {
     private String retryThai(String text, float[] audio, float[] original, float[] joined,
                              long onset, long start, long queueMs) {
         long now = SystemClock.elapsedRealtime();
-        if (serviceStopping || latestOnset != onset || !"th".equals(LANGUAGE.SRC)
+        if (serviceStopping || !RECOGNIZING_STATUS.IS_RECOGNIZING || latestOnset != onset || !"th".equals(LANGUAGE.SRC)
                 || !LLMTranslate.isSimplifiedChinese(LANGUAGE.DST)
                 || !ThaiCandidate.worthRetry(text, joined != null, queueMs, now - start)
                 || (joined == null && original.length == audio.length)
@@ -1164,7 +1204,7 @@ public class AudioCaptureService extends Service {
         if (serviceStopping) {
             return;
         }
-        if (!capturePrepared) {
+        if (!capturePrepared || retiringWorker) {
             Log.i(TAG, "Capture not ready yet; start pending");
             startPending = true;
             return;
@@ -1195,13 +1235,22 @@ public class AudioCaptureService extends Service {
             return;
         }
         if (captureSession == 0) {
-            captureSession = create_overlay_translation_text.beginSession();
-            SubtitleReview.begin(this);
+            captureSession = LiveSession.begin(this);
         }
         ReviewAudio.Range range = SubtitleReview.range();
         lastSpeechEnd = -1;
-        lastAsrText = "";
-        recognitionExecutor = Executors.newSingleThreadExecutor();
+        previousEnd = -1;
+        liveSpeech.reset();
+        latestOnset = activeStart = -1;
+        recognitionExecutor = new java.util.concurrent.ThreadPoolExecutor(1, 1, 0,
+                java.util.concurrent.TimeUnit.MILLISECONDS, new java.util.concurrent.ArrayBlockingQueue<>(4),
+                (task, pool) -> {
+                    if (!pool.isShutdown()) {
+                        pool.getQueue().poll();
+                        Log.w(TAG, DROP + "asrBacklog");
+                        if (!pool.getQueue().offer(task)) Log.w(TAG, DROP + "asrFull");
+                    }
+                });
         ExecutorService worker = recognitionExecutor;
         recordingThread = new Thread(() -> processSamples(worker, range), "AudioPlaybackCaptureThread");
         recordingThread.start();
@@ -1211,6 +1260,8 @@ public class AudioCaptureService extends Service {
     }
 
     private void stopAudioCapture() {
+        previewEpoch++;
+        create_overlay_translation_text.clearPreview();
         main.removeCallbacks(flushPrefix);
         flushPrefix.run();
         startPending = false;
@@ -1238,12 +1289,23 @@ public class AudioCaptureService extends Service {
 
         if (recognitionExecutor != null) {
             ExecutorService retiring = recognitionExecutor;
-            retiring.shutdownNow();
+            if (retiringWorker) return;
+            retiringWorker = true;
+            retiring.shutdown();
             initializationExecutor.execute(() -> {
                 try { awaitShutdown(retiring); }
                 catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
+                main.post(() -> {
+                    recognitionExecutor = null;
+                    retiringWorker = false;
+                    main.removeCallbacks(flushPrefix);
+                    flushPrefix.run();
+                    if (startPending && capturePrepared && !serviceStopping) {
+                        startPending = false;
+                        startAudioCapture();
+                    }
+                });
             });
-            recognitionExecutor = null;
         }
 
         Log.i(TAG, "Stopped AudioPlaybackCapture recording");

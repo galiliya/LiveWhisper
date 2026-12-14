@@ -904,6 +904,12 @@ public class MainActivity extends AppCompatActivity {
     protected void onDestroy() {
         SubtitleReview.dismiss(this);
         super.onDestroy();
+        if (voice_text == findViewById(R.id.voice_text)) {
+            voice_text = full_voice_text = null;
+            textview_recognizing = textview_overlaying = textview_status_summary = null;
+            view_status_dot = null;
+        }
+        if (!isFinishing()) return;
         stop_create_overlay_translation_text();
         stop_create_overlay_mic_button();
         stop_voice_recognizer();
@@ -1140,6 +1146,8 @@ public class MainActivity extends AppCompatActivity {
         scene.setAdapter(new ArrayAdapter<>(this, R.layout.spinner_textview_align,
                 getResources().getStringArray(R.array.thai_scenes)));
         scene.setSelection(p.getInt(ThaiScene.MODE, ThaiScene.AUTO));
+        SwitchCompat preview = view.findViewById(R.id.switch_thai_preview);
+        preview.setChecked(p.getBoolean(LiveSpeech.PREVIEW, false));
         SwitchCompat dual = view.findViewById(R.id.switch_thai_dual);
         dual.setChecked(p.getBoolean(ThaiScene.DUAL, false));
         SwitchCompat correction = view.findViewById(R.id.switch_translation_correction);
@@ -1438,6 +1446,7 @@ public class MainActivity extends AppCompatActivity {
                     p.edit()
                             .putBoolean("llm_enabled", swEnabled.isChecked())
                             .putInt(ThaiScene.MODE, scene.getSelectedItemPosition())
+                            .putBoolean(LiveSpeech.PREVIEW, preview.isChecked())
                             .putBoolean(ThaiScene.DUAL, dual.isChecked())
                             .putBoolean(LLMTranslate.KEY_CORRECTION, correction.isChecked())
                             .putBoolean(CloudAsr.KEY_ENABLED, swCloudAsr.isChecked())

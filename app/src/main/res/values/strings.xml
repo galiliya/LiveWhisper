@@ -98,4 +98,5 @@
     </string-array>
     <string name="thai_dual">泰英双识别（实验）</string>
     <string name="thai_dual_desc">需开启原声缓存。疑似英文片段用本地 Whisper Tiny 生成候选，可能增加耗电。点字幕查看候选，选中后才发送候选文字重译。</string>
+    <string name="thai_preview">离线泰语长句预译（实验，额外模型请求，下一次监听生效）</string>
 </resources>

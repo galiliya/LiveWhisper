@@ -517,6 +517,16 @@
                         android:contentDescription="@string/thai_scene" />
 
                     <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/switch_thai_preview"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:minHeight="48dp"
+                        android:text="@string/thai_preview"
+                        android:textColor="@color/text_primary"
+                        app:thumbTint="@color/text_on_accent"
+                        app:trackTint="@color/switch_track_tint" />
+
+                    <androidx.appcompat.widget.SwitchCompat
                         android:id="@+id/switch_translation_correction"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"

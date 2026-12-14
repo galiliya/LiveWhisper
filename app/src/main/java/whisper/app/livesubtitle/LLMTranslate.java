@@ -329,6 +329,11 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
                 SubtitleReview.tryEnglish(c, subtitleId);
         }
         final String glossary = terms;
+        if (TRANSLATE_POOL.getQueue().size() >= 6) {
+            Log.w(TAG, "drop=translationBacklog");
+            correction.onResult(null);
+            return;
+        }
         TRANSLATE_POOL.execute(new TranslationTask(false, () -> {
             Log.i(TAG, "translationQueueMs=" + (SystemClock.elapsedRealtime() - queued));
             int attempts = 0;
@@ -348,14 +353,13 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
                 if (first == null) continue;
                 Log.i(TAG, stats.subtitle(i));
                 long checkStart = SystemClock.elapsedRealtime();
-                TranslationQuality.Grade grade = enabled ? TranslationQuality.grade(rawSource, first, isSimplifiedChinese(dst), contextSnapshot)
-                        : TranslationQuality.Grade.OK;
+                TranslationQuality.Grade grade = TranslationQuality.grade(rawSource, first, isSimplifiedChinese(dst), contextSnapshot);
                 Log.i(TAG, "quality=" + grade + " checkMs=" + (SystemClock.elapsedRealtime() - checkStart));
                 if (grade != TranslationQuality.Grade.UNREADABLE) {
                     main.post(() -> { if (generation == session) cb.onResult(first); });
                 }
                 if (grade == TranslationQuality.Grade.OK && (!unfinished || follow == null)) return;
-                if (attempts >= 3 || next(profiles, i, prof) < 0) {
+                if (!enabled || attempts >= 3 || next(profiles, i, prof) < 0) {
                     if (grade == TranslationQuality.Grade.UNREADABLE) main.post(() -> { if (generation == session) correction.onResult(null); });
                     return;
                 }
@@ -417,6 +421,30 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
             } finally {
                 BUDGET.release();
             }
+        }));
+    }
+
+    private static final java.util.concurrent.atomic.AtomicBoolean previewBusy =
+            new java.util.concurrent.atomic.AtomicBoolean();
+
+    static void preview(Context c, String text, java.util.function.BooleanSupplier active, Callback show) {
+        if (!TRANSLATE_POOL.getQueue().isEmpty() || TRANSLATE_POOL.getActiveCount() >= 2
+                || !isEnabled(c) || !NameLexicon.hints(c, text).isEmpty()) return;
+        Profile profile = loadProfiles(c).stream().filter(LLMTranslate::available).findFirst().orElse(null);
+        if (profile == null || !previewBusy.compareAndSet(false, true)) return;
+        List<String> context;
+        synchronized (RECENT_SOURCES) { context = new ArrayList<>(RECENT_SOURCES); }
+        long queued = SystemClock.elapsedRealtime();
+        TRANSLATE_POOL.execute(new TranslationTask(true, () -> {
+            try {
+                if (!active.getAsBoolean() || SystemClock.elapsedRealtime() - queued > 250) return;
+                String result = request(profile, 0, "临时片段，保留未完语气，不推测后文。", text,
+                        "th", "zh-CN", context, true);
+                if (active.getAsBoolean() && TranslationQuality.grade(text, result, true, context) == TranslationQuality.Grade.OK)
+                    new Handler(Looper.getMainLooper()).post(() -> {
+                        if (active.getAsBoolean()) show.onResult(result);
+                    });
+            } finally { previewBusy.set(false); }
         }));
     }
 

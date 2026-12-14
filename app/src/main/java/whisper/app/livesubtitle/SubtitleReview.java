@@ -80,7 +80,7 @@ final class SubtitleReview {
     static void settings(Context c) {
         boolean enabled = LLMTranslate.prefs(c).getBoolean(CACHE, true);
         show(c, panel(c).setTitle(enabled ? "原声缓存已开启" : "原声缓存已关闭")
-                .setMessage("监听时在应用内临时保存播放音频，每小时约 115 MB。停止后可回听，开始新会话或进程退出即清除。关闭后仅能重译文字。手动重译会向已配置的翻译服务发送当前句和前后原文，可能产生费用。")
+                .setMessage("监听时在应用内临时保存播放音频，滚动保留最近约 30 分钟（约 58 MB），过期后仅保留文本。停止后可回听，开始新会话或进程退出即清除。关闭后仅能重译文字。手动重译会向已配置的翻译服务发送当前句和前后原文，可能产生费用。")
                 .setPositiveButton(enabled ? "关闭并清除" : "下次监听开启", (d,w) -> {
                     LLMTranslate.prefs(c).edit().putBoolean(CACHE, !enabled).apply();
                     if (enabled) reset();
@@ -128,7 +128,7 @@ final class SubtitleReview {
         if (e.edited) actions.add("恢复原版");
         String preview = e.translation.isEmpty() ? e.source : e.translation;
         if (preview.length() > 42) preview = preview.substring(0, 42) + "…";
-        show(c, panel(c).setTitle(preview + (ready ? "" : "\n原声不可用"))
+        show(c, panel(c).setTitle(preview + (ready ? "" : "\n原声过期或不可用"))
                 .setItems(actions.toArray(new String[0]), (d,i) -> {
                     if (HISTORY.get(e.id) != e) return;
                     switch (actions.get(i)) {

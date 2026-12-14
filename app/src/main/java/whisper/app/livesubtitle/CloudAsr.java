@@ -152,8 +152,8 @@ public final class CloudAsr {
 
             conn = (HttpURLConnection) new URL(endpoint).openConnection();
             conn.setRequestMethod("POST");
-            conn.setConnectTimeout(3000);
-            conn.setReadTimeout(5500);
+            conn.setConnectTimeout(1200);
+            conn.setReadTimeout(2200);
             conn.setDoOutput(true);
             conn.setRequestProperty("Authorization", "Bearer " + apiKey);
             conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
@@ -167,7 +167,7 @@ public final class CloudAsr {
             String raw = readStream(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream());
             long elapsed = System.currentTimeMillis() - t0;
             if (code != 200) {
-                Log.w(TAG, "Cloud ASR HTTP " + code + " (" + elapsed + "ms): " + raw);
+                Log.w(TAG, "Cloud ASR HTTP " + code + " (" + elapsed + "ms)");
                 if (code == 429 || code == 402 || code == 403) {
                     cooldownUntil = System.currentTimeMillis() + COOLDOWN_MS;
                 }
@@ -176,10 +176,11 @@ public final class CloudAsr {
 
             JSONObject json = new JSONObject(raw);
             String text = json.optString("text", "").trim();
-            Log.i(TAG, "Cloud ASR [" + model + "] OK (" + elapsed + "ms): " + text);
+            Log.i(TAG, "Cloud ASR [" + model + "] OK (" + elapsed + "ms)");
             return text.isEmpty() ? null : text;
         } catch (Exception e) {
-            Log.w(TAG, "Cloud ASR failed: " + e.getMessage());
+            cooldownUntil = System.currentTimeMillis() + COOLDOWN_MS;
+            Log.w(TAG, "Cloud ASR failed: " + e.getClass().getSimpleName());
             return null;
         } finally {
             if (conn != null) conn.disconnect();
