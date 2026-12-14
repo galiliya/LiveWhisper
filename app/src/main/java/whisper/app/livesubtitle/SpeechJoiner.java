@@ -41,7 +41,21 @@ final class SpeechJoiner {
         return 0;
     }
 
+    // Exact utterances only. A sentence-final particle is not a separate reply.
+    static String reply(String text) {
+        switch (text) {
+            case "ครับ": case "ค่ะ": case "อืม": case "อือ": return "嗯。";
+            case "ใช่ครับ": case "ใช่ค่ะ": return "是的。";
+            case "ไม่ใช่ครับ": case "ไม่ใช่ค่ะ": return "不是。";
+            case "โอเค": case "โอเคครับ": case "โอเคค่ะ": return "好的。";
+            case "ขอบคุณครับ": case "ขอบคุณค่ะ": return "谢谢。";
+            case "สวัสดีครับ": case "สวัสดีค่ะ": return "你好。";
+            default: return null;
+        }
+    }
+
     private static boolean standalone(String text) {
+        if (reply(text) != null || text.equals("คะ") || text.equals("ฮะ")) return true;
         return text.matches("(?i).*(?:[?？]|(?:ไหม|มั้ย|เหรอ|หรือเปล่า)(?:ครับ|ค่ะ|คะ)?)"
                 + "|(?:ใช่|ไม่|จริงเหรอ|โอเค|ขอบคุณ(?:มาก)?|สวัสดี|ไม่เป็นไร|ได้|เปล่า|อ๋อ)(?:นะ)?(?:ครับ|ค่ะ|คะ)?[!?]*|yes|no|ok|okay|thanks");
     }

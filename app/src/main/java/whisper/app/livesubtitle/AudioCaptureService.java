@@ -310,9 +310,10 @@ public class AudioCaptureService extends Service {
             if ("th".equals(LANGUAGE.SRC)) {
                 // Zipformer only. Keep the Whisper defaults when changing languages.
                 boolean cloud = CloudAsr.isEnabled(getApplicationContext());
-                config.getSileroVadModelConfig().setMinSilenceDuration(cloud ? 0.45f : 0.40f);
+                // Preserve short pauses inside names and clauses. SpeechLimit still caps continuous speech.
+                config.getSileroVadModelConfig().setMinSilenceDuration(0.45f);
                 config.getSileroVadModelConfig().setMinSpeechDuration(0.28f);
-                config.getSileroVadModelConfig().setMaxSpeechDuration(cloud ? 6.0f : 4.0f);
+                config.getSileroVadModelConfig().setMaxSpeechDuration(cloud ? 6.0f : 4.8f);
             }
             this.vad = new Vad(getAssets(), config);
         }

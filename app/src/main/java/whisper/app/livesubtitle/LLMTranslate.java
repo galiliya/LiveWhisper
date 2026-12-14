@@ -288,9 +288,13 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
         boolean thaiChinese = isSimplifiedChinese(dst) && SpeechJoiner.thai(rawSource);
         ThaiCandidate pair = ThaiCandidate.resolve(rawSource, thaiChinese ? alternative : "");
         String terms = p.getString("llm_glossary", DEFAULT_GLOSSARY).trim();
+        String names = thaiChinese ? NameLexicon.hints(c, pair.primary) : "";
+        boolean standardTerms = terms.isEmpty() || terms.equals(DEFAULT_GLOSSARY);
+        String reply = thaiChinese && "th".equals(src) && standardTerms && names.isEmpty()
+                && alternative.isEmpty() && rawSource.equals(text) ? SpeechJoiner.reply(rawSource) : null;
         if (thaiChinese) {
             if (terms.equals(DEFAULT_GLOSSARY)) terms = "บาท=泰铢；ทุ่ม=晚上整点；ค่ะ/ครับ=语气词";
-            terms += NameLexicon.hints(c, pair.primary);
+            terms += names;
             if (!pair.primary.equals(rawSource)) terms += "\n有称呼识别冲突，เขา 用中性代词或省略，不能从上下文补名字。";
             if (!pair.alternative.isEmpty()) terms += "\n同句备选仅供消歧，不能拼接或单独翻译。不确定时以当前句为准。";
             if (rawSource.contains("แบงค์อาทิตย์ครับ") && !terms.contains("แบงค์อาทิตย์="))
@@ -301,7 +305,7 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
                         ThaiScene.separateOwners(pair.alternative))) : text.trim();
         boolean unfinished = SpeechJoiner.incomplete(rawSource, src);
         boolean enabled = p.getBoolean(KEY_CORRECTION, true) && profiles.stream().filter(Profile::isReady).limit(2).count() == 2;
-        CompletableFuture<String> follow = enabled && thaiChinese
+        CompletableFuture<String> follow = reply == null && enabled && thaiChinese
                 ? new CompletableFuture<>() : null;
         if (follow != null) main.postDelayed(() -> follow.complete(null), 5000);
         final String langPair = (src == null ? "" : src) + "->" + (dst == null ? "" : dst);
@@ -321,10 +325,16 @@ public static final String DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4"
             }
         }
 
+        // Keep the same source history and adjacency boundary as a network dispatch.
+        if (reply != null) {
+            Log.i(TAG, "localReply=true");
+            main.post(() -> { if (generation == session) cb.onResult(reply); });
+            return;
+        }
         if (thaiChinese) {
             int mode = ThaiScene.resolve(p.getInt(ThaiScene.MODE, ThaiScene.AUTO), rawSource, contextSnapshot);
             Log.i(TAG, "scene=" + mode);
-            terms += ThaiScene.hints(mode, pair.primary, contextSnapshot);
+            terms += ThaiScene.hints(mode, pair.primary, contextSnapshot, gapMs >= 0 && gapMs <= 650);
             if ("th".equals(src) && p.getBoolean(ThaiScene.DUAL, false) && ThaiScene.mixed(rawSource, contextSnapshot))
                 SubtitleReview.tryEnglish(c, subtitleId);
         }

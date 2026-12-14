@@ -65,7 +65,35 @@ final class ThaiScene {
                 || !raw.substring(other).matches("ของพี่.{1,15}(?:จะ)?เป็น.+")) return raw;
         return raw.substring(0, other) + "，" + raw.substring(other);
     }
+    // Accept a venue across one boundary only when both pieces are present.
+    // Never complete a truncated name from a branch prefix alone.
+    private static final String[][] BRANCHES = {
+            {"ปิ่นเกล้า", "Pinklao"}, {"ลาดพร้าว", "Ladprao"},
+            {"บางนา", "Bangna"}, {"พระรามเก้า", "Rama 9"}, {"เวิลด์", "World"}
+    };
+
+    static String venue(String current, String last) {
+        String brand = "เซ็นทรัล";
+        if (!current.contains(brand) && !last.contains(brand)) return "";
+        for (String[] pair : BRANCHES) {
+            String name = brand + pair[0];
+            if (current.contains(name)) return pair[1];
+            int at = last.lastIndexOf(brand);
+            if (at < 0) continue;
+            String prefix = last.substring(at);
+            if (prefix.length() >= name.length() || !name.startsWith(prefix)) continue;
+            // ASR can repeat the start of the branch name on the new segment.
+            for (int i = prefix.length(); i >= brand.length(); i--)
+                if (current.startsWith(name.substring(i))) return pair[1];
+        }
+        return "";
+    }
+
     static String hints(int mode, String raw, List<String> before) {
+        return hints(mode, raw, before, true);
+    }
+
+    static String hints(int mode, String raw, List<String> before, boolean adjacent) {
         raw = lookup(raw);
         StringBuilder out = new StringBuilder("\n").append(GUIDE[resolve(mode, raw, before)]);
         if (raw.contains("สร้อยข้อมือ") && raw.matches(".*(?:บาเซเร|เบรสเล).*"))
@@ -77,6 +105,18 @@ final class ThaiScene {
             out.append("分别保留各物品归属。ของผม=我的，ของพี่+名字=该人的；จะเป็น 列举时表示‘是’，不要把两件物品合成一件。");
         if (raw.contains("แก้ว") && (raw.contains("นอน") || before.stream().anyMatch(x -> x.contains("นอน") && x.contains("แก้ว"))))
             out.append("可能故意混用量词，保留玩笑，用引号标出异常量词，不随意换成喝水或小时。");
+        String last = !adjacent || before.isEmpty() ? "" : lookup(before.get(before.size() - 1));
+        if (raw.contains("พิมพ์") && raw.matches(".*(?:พิมพ์ว่า|พิมพ์บอก|คอมเมนต์|แชต|แชท).*"))
+            out.append(" 直播读评论时 พิมพ์ 通常是打字，不默认是人名。若提到画面或网络，ค้าง 指卡住。");
+        if (raw.contains("เล่น") && !raw.contains("เกม")
+                && (raw.matches(".*(?:เพลง|กีตาร์|เปียโน|ดนตรี).*")
+                || last.matches(".*(?:กีตาร์|เปียโน|เล่นดนตรี).*")))
+            out.append(" 说自己会不会演奏时 เล่น 指弹奏，未说明乐器则不补乐器名。");
+        if (raw.contains("เซ็นทรัล") && (raw.contains("ที่เซ็นทรัล") || raw.contains("อีเวนต์")))
+            out.append(" 活动场地 เซ็นทรัล 是 Central，分店名不清则保留 Central，不猜地点或日期。");
+        String branch = venue(raw, last);
+        if (!branch.isEmpty())
+            out.append(" 当前句含商场名或其后半部分，保留完整地名 Central ").append(branch).append("。");
         for (String[] pair : TERMS) if (raw.contains(pair[0])) out.append(' ').append(pair[0]).append('=').append(pair[1]);
         return out.toString();
     }
