@@ -124,7 +124,7 @@ final class CaptionStyle {
         TextView toolbarLabel = new TextView(c);
         SeekBar opacity = slider(c, box, toolbarLabel, toolbarOpacity);
         TextView hint = new TextView(c);
-        hint.setText("双击字幕显示或隐藏工具栏，双指缩放浮窗。长按拖动可移动，直接滑动可翻看历史。");
+        hint.setText("拖左右边调宽，上下边调高，四角自由缩放。双指可等比缩放。长按中间移动，滑动翻看历史，双击切换工具栏。");
         hint.setTextSize(13);
         box.addView(hint);
         Runnable previewToolbar = () -> {
