@@ -4,9 +4,9 @@ All notable changes to **LiveWhisper** (`main`) and **CB's Whispers** (`thai`) a
 
 ---
 
-## 未发布
+## v1.0.11 · 2026-12-16 (main)
 
-- 2026-12-16 · main / thai · 字幕窗支持隐形边缘拖拽。左右调宽、上下调高、四角自由缩放，固定对边，保留中心手势与双指缩放（RotatingOverlay、GlobalOverlay、OverlayPose、CaptionStyle、OverlayPoseTest）。
+- 字幕窗支持隐形边缘拖拽。左右调宽、上下调高、四角自由缩放，固定对边，保留中心手势与双指缩放（RotatingOverlay、GlobalOverlay、OverlayPose、CaptionStyle、OverlayPoseTest）。
 
 ---
 
