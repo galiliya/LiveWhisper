@@ -126,6 +126,11 @@ public class GlobalOverlay {
     public final void setTouchable(View view, boolean touchable) {
         OverlayState state = mOverlayStates.get(view);
         if (state == null) return;
+        if (Build.VERSION.SDK_INT >= 31) {
+            state.layoutParams.alpha = touchable ? 1f : mContext
+                    .getSystemService(android.hardware.input.InputManager.class)
+                    .getMaximumObscuringOpacityForTouch();
+        }
         if (touchable) {
             state.layoutParams.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
         } else {
@@ -249,7 +254,8 @@ public class GlobalOverlay {
         }
 
         // Interactive subtitle controls must keep their own touch handling.
-        if (view.getId() == R.id.overlay_subtitle_scroll
+        if (view.getId() == R.id.overlay_actions
+                || view.getId() == R.id.overlay_subtitle_scroll
                 || view.getId() == R.id.overlay_subtitle_list
                 || view.getId() == R.id.btn_overlay_bilingual_toggle
                 || view.getId() == R.id.btn_overlay_pause_toggle
@@ -389,6 +395,7 @@ public class GlobalOverlay {
         return new View.OnTouchListener() {
             private final int minWidth = dpToPx(120);
             private final int minHeight = dpToPx(64);
+            private int startX, startY;
             private int startWidth;
             private int startHeight;
             private float startTouchX;
@@ -399,6 +406,8 @@ public class GlobalOverlay {
             public boolean onTouch(View v, MotionEvent event) {
                 switch (event.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
+                        startX = state.layoutParams.x;
+                        startY = state.layoutParams.y;
                         startWidth = state.layoutParams.width > 0
                                 ? state.layoutParams.width
                                 : overlayView.getWidth();
@@ -416,9 +425,13 @@ public class GlobalOverlay {
                     case MotionEvent.ACTION_MOVE:
                         int deltaX = (int) (event.getRawX() - startTouchX);
                         int deltaY = (int) (event.getRawY() - startTouchY);
-                        clampBounds(overlayView, state, Math.max(minWidth, startWidth + deltaX),
-                                Math.max(minHeight, startHeight + deltaY),
-                                state.layoutParams.x, state.layoutParams.y);
+                        int angle = overlayView instanceof RotatingOverlay ? ((RotatingOverlay) overlayView).angle : 0;
+                        boolean swap = OverlayPose.sideways(angle);
+                        int w = overlayView instanceof RotatingOverlay ? dpToPx(200) : minWidth;
+                        int h = overlayView instanceof RotatingOverlay ? dpToPx(96) : minHeight;
+                        int[] bounds = OverlayPose.resize(angle, startX, startY, startWidth, startHeight,
+                                deltaX, deltaY, swap ? h : w, swap ? w : h);
+                        clampBounds(overlayView, state, bounds[0], bounds[1], bounds[2], bounds[3]);
 
                         try {
                             mWindowManager.updateViewLayout(overlayView, state.layoutParams);

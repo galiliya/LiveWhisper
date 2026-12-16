@@ -53,6 +53,38 @@ public class create_overlay_translation_text extends Service {
     @SuppressLint("StaticFieldLeak")
     private static View unlock_pill_view;
     private boolean collapsed;
+    private int angle;
+    private CaptionStyle appearance;
+    private ForegroundFilter filter;
+    private boolean allowed = true, requested = true;
+
+    private void refreshVisibility() {
+        boolean show = allowed && requested;
+        int visibility = show ? View.VISIBLE : View.GONE;
+        if (overlay_subtitle_container == null) return;
+        if (!show) appearance.dismiss();
+        if (unlock_pill_view != null) unlock_pill_view.setVisibility(visibility);
+        if (overlay_subtitle_container.getVisibility() == visibility) return;
+        overlay_subtitle_container.setVisibility(visibility);
+        if (show && !collapsed) followLatest();
+    }
+
+    private void followLatest() {
+        autoFollow = true;
+        overlay_scroll_bottom.setVisibility(View.GONE);
+        ScrollView scroll = overlay_subtitle_scroll;
+        scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
+    }
+
+    private void rotatePanel() {
+        angle = (angle + 90) % 360;
+        LLMTranslate.prefs(this).edit().putInt("caption_rotation", angle).apply();
+        ((RotatingOverlay) overlay_subtitle_container).turn(angle);
+        int[] bounds = computeOverlayBounds();
+        mGlobalOverlay_overlay_translation_text.updateOverlayBounds(overlay_subtitle_container,
+                bounds[0], bounds[1], bounds[2], bounds[3]);
+        followLatest();
+    }
     private static boolean isLocked = false;
 
     // Legacy fields kept for compile compatibility.
@@ -111,6 +143,8 @@ public class create_overlay_translation_text extends Service {
 
     @Override
     public void onDestroy() {
+        if (filter != null) filter.stop();
+        if (appearance != null) appearance.dismiss();
         super.onDestroy();
         removeUnlockPill();
         isLocked = false;
@@ -150,7 +184,7 @@ public class create_overlay_translation_text extends Service {
         DISPLAY_METRIC.DISPLAY_DENSITY = dm.density;
 
         boolean landscape = curW > curH;
-        String prefix = landscape ? "overlay_land_" : "overlay_port_";
+        String prefix = OverlayPose.key(landscape, angle);
         SharedPreferences prefs = LLMTranslate.prefs(this);
 
         int defaultW;
@@ -167,13 +201,23 @@ public class create_overlay_translation_text extends Service {
         }
         int defaultX = Math.max(0, (curW - defaultW) / 2);
 
+        boolean swap = OverlayPose.sideways(angle);
+        if (swap) {
+            defaultW = Math.min(dp(156), (int) (curW * .38));
+            defaultH = (int) (curH * .82);
+            defaultX = angle == 90 ? dp(18) : curW - defaultW - dp(18);
+            defaultY = (curH - defaultH) / 2;
+        } else if (angle == 180) {
+            defaultY = dp(52);
+        }
+
         int savedW = prefs.getInt(prefix + "w", -1);
         int savedH = prefs.getInt(prefix + "h", -1);
         int savedX = prefs.getInt(prefix + "x", Integer.MIN_VALUE);
         int savedY = prefs.getInt(prefix + "y", Integer.MIN_VALUE);
 
-        int overlayWidth = (savedW >= dp(160) && savedW <= curW) ? savedW : defaultW;
-        int overlayHeight = (savedH >= dp(80) && savedH <= curH) ? savedH : defaultH;
+        int overlayWidth = (savedW >= dp(swap ? 96 : 200) && savedW <= curW) ? savedW : defaultW;
+        int overlayHeight = (savedH >= dp(swap ? 200 : 96) && savedH <= curH) ? savedH : defaultH;
         int maxX = Math.max(0, curW - overlayWidth);
         int maxY = Math.max(0, curH - overlayHeight);
         int x = (savedX != Integer.MIN_VALUE) ? Math.max(0, Math.min(maxX, savedX)) : defaultX;
@@ -189,7 +233,7 @@ public class create_overlay_translation_text extends Service {
         } else {
             dm = getResources().getDisplayMetrics();
         }
-        String prefix = (dm.widthPixels > dm.heightPixels) ? "overlay_land_" : "overlay_port_";
+        String prefix = OverlayPose.key(dm.widthPixels > dm.heightPixels, angle);
         LLMTranslate.prefs(this).edit()
                 .putInt(prefix + "x", x)
                 .putInt(prefix + "y", y)
@@ -216,10 +260,17 @@ public class create_overlay_translation_text extends Service {
 
     @SuppressLint("InflateParams")
     private void create_translation_text_windowInternal() {
+        if (filter != null) filter.stop();
+        if (appearance != null) appearance.dismiss();
         mGlobalOverlay_overlay_translation_text = new GlobalOverlay(this);
         LayoutInflater layoutInflater = (LayoutInflater) this.getSystemService(Context.LAYOUT_INFLATER_SERVICE);
 
-        overlay_subtitle_container = layoutInflater.inflate(R.layout.overlay_subtitle_window, null);
+        angle = LLMTranslate.prefs(this).getInt("caption_rotation", 0);
+        View panel = layoutInflater.inflate(R.layout.overlay_subtitle_window, null);
+        overlay_subtitle_container = new RotatingOverlay(panel, angle);
+        appearance = new CaptionStyle(panel);
+        panel.findViewById(R.id.btn_caption_rotate).setOnClickListener(v -> rotatePanel());
+        panel.findViewById(R.id.btn_caption_style).setOnClickListener(v -> appearance.show());
         overlay_subtitle_scroll = overlay_subtitle_container.findViewById(R.id.overlay_subtitle_scroll);
         overlay_subtitle_list = overlay_subtitle_container.findViewById(R.id.overlay_subtitle_list);
         overlay_bilingual_toggle = overlay_subtitle_container.findViewById(R.id.btn_overlay_bilingual_toggle);
@@ -258,7 +309,8 @@ public class create_overlay_translation_text extends Service {
             autoFollow = true;
             overlay_scroll_bottom.setVisibility(View.GONE);
             if (overlay_subtitle_scroll != null) {
-                overlay_subtitle_scroll.post(() -> overlay_subtitle_scroll.fullScroll(View.FOCUS_DOWN));
+                ScrollView scroll = overlay_subtitle_scroll;
+                scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
             }
         });
 
@@ -275,7 +327,7 @@ public class create_overlay_translation_text extends Service {
             boolean atBottom = scrollY + overlay_subtitle_scroll.getHeight() >= content.getMeasuredHeight() - dp(16);
             autoFollow = atBottom;
             if (overlay_scroll_bottom != null) {
-                overlay_scroll_bottom.setVisibility(atBottom ? View.GONE : View.VISIBLE);
+                overlay_scroll_bottom.setVisibility(atBottom || isLocked || collapsed ? View.GONE : View.VISIBLE);
             }
         });
 
@@ -314,12 +366,16 @@ public class create_overlay_translation_text extends Service {
                 (v, x, y, w, h) -> { if (!collapsed) saveOverlayBounds(x, y, w, h); }
         );
 
-        overlay_subtitle_container.setVisibility(View.VISIBLE);
+        filter = new ForegroundFilter(this, visible -> {
+            allowed = visible;
+            refreshVisibility();
+        });
         refreshPauseStateInternal();
     }
 
     private void setCollapsed(boolean value) {
         collapsed = value;
+        ((RotatingOverlay) overlay_subtitle_container).turn(value ? 0 : angle);
         overlay_subtitle_container.findViewById(R.id.overlay_panel).setVisibility(value ? View.GONE : View.VISIBLE);
         overlay_subtitle_container.findViewById(R.id.overlay_resize_handle).setVisibility(value ? View.GONE : View.VISIBLE);
         overlay_subtitle_container.findViewById(R.id.btn_overlay_expand).setVisibility(value ? View.VISIBLE : View.GONE);
@@ -330,7 +386,7 @@ public class create_overlay_translation_text extends Service {
             int[] bounds = computeOverlayBounds();
             mGlobalOverlay_overlay_translation_text.updateOverlayBounds(overlay_subtitle_container,
                     bounds[0], bounds[1], bounds[2], bounds[3]);
-            scrollOrShowPill();
+            followLatest();
         }
     }
 
@@ -401,6 +457,7 @@ public class create_overlay_translation_text extends Service {
         int pillY = bounds != null ? Math.max(dp(32), bounds[1] - pillH - dp(6)) : dp(64);
 
         unlock_pill_view = pill;
+        if (!allowed || !requested) pill.setVisibility(View.GONE);
         mGlobalOverlay_overlay_translation_text.addOverlayView(
                 pill,
                 pillW,
@@ -545,9 +602,13 @@ public class create_overlay_translation_text extends Service {
             dstView.setTextSize(TypedValue.COMPLEX_UNIT_SP, sz[0]);
             dstView.setTextColor(context.getColor(R.color.text_muted));
 
+            if (!instance.requested) {
+                instance.requested = true;
+                instance.refreshVisibility();
+            }
+            instance.appearance.styleRow(item);
             overlay_subtitle_list.addView(item);
             trimSubtitleList();
-            overlay_subtitle_container.setVisibility(View.VISIBLE);
             scrollOrShowPill();
         });
         return id;
@@ -630,8 +691,9 @@ public class create_overlay_translation_text extends Service {
 
     private static void scrollOrShowPill() {
         if (instance != null && instance.collapsed) return;
-        if (autoFollow && overlay_subtitle_scroll != null) {
-            overlay_subtitle_scroll.post(() -> overlay_subtitle_scroll.fullScroll(View.FOCUS_DOWN));
+        if ((isLocked || autoFollow) && overlay_subtitle_scroll != null) {
+            ScrollView scroll = overlay_subtitle_scroll;
+            scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
         } else if (overlay_scroll_bottom != null) {
             overlay_scroll_bottom.setVisibility(View.VISIBLE);
         }
@@ -664,7 +726,8 @@ public class create_overlay_translation_text extends Service {
             ensureWindow();
         }
         if (overlay_subtitle_container != null) {
-            overlay_subtitle_container.setVisibility(visible ? View.VISIBLE : View.INVISIBLE);
+            instance.requested = visible;
+            instance.refreshVisibility();
         }
     }
 

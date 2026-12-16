@@ -24,7 +24,7 @@
         android:orientation="vertical">
 
         <!-- 泰语原文 -->
-        <TextView
+        <whisper.app.livesubtitle.CaptionText
             android:id="@+id/text_subtitle_src"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -33,7 +33,7 @@
             android:textSize="12.5sp" />
 
         <!-- 中文译文 -->
-        <TextView
+        <whisper.app.livesubtitle.CaptionText
             android:id="@+id/text_subtitle_dst"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
