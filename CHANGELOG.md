@@ -4,12 +4,12 @@ All notable changes to **LiveWhisper** (`main`) and **CB's Whispers** (`thai`) a
 
 ---
 
-## 未发布
+## v1.0.10 · 2026-12-16 (main)
 
-- 2026-12-16 · main / thai · 移除遮挡字幕的四向箭头，长按字幕区移动浮窗，保留短按和滑动（CaptionScrollView、GlobalOverlay、CaptionStyle、create_overlay_translation_text、overlay_subtitle_window.xml）。
-- 2026-12-16 · main / thai · 移除字幕显示范围、使用情况访问权限和应用选择界面（ForegroundFilter、AndroidManifest.xml、MainActivity、dialog_translation_settings.xml）。
-- 浮窗工具栏可独立隐藏和调节不透明度（CaptionStyle、GlobalOverlay、create_overlay_translation_text）。
-- 2026-12-16 · main / thai · 去掉字幕窗缩放箭头，双指缩放窗口、双击字幕切换工具栏，保留单击精听、长按移动和滑动历史（RotatingOverlay、OverlayPose、CaptionScrollView、GlobalOverlay、CaptionStyle、create_overlay_translation_text、overlay_subtitle_window.xml、strings.xml、OverlayPoseTest）。
+- 双击字幕显示或隐藏工具栏，工具栏不透明度可单独调节。背景设为 0% 并隐藏工具栏后，正常跟随时只显示字幕（CaptionStyle、create_overlay_translation_text、overlay_subtitle_window.xml、strings.xml）。
+- 移除常驻缩放箭头。双指缩放浮窗，长按拖动，直接滑动翻看历史。支持旋转后的尺寸限制和位置记忆（CaptionScrollView、RotatingOverlay、GlobalOverlay、OverlayPose、OverlayPoseTest）。
+- 移除字幕显示范围、应用选择界面和使用情况访问权限（ForegroundFilter、AndroidManifest.xml、MainActivity、dialog_translation_settings.xml）。
+- 更新发版流程和版本号（AGENTS.md、app/build.gradle，versionCode 11）。
 
 ---
 
