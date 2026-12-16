@@ -14,7 +14,7 @@ final class CaptionStyle {
     private final LinearLayout list;
     private final GradientDrawable surface;
     private int background, text, toolbarOpacity;
-    private boolean toolbarEnabled, locked;
+    private boolean toolbarEnabled, locked, collapsed;
     private boolean outline, shadow;
     private AlertDialog dialog;
 
@@ -45,6 +45,11 @@ final class CaptionStyle {
         if (mark != null) mark.setAlpha(background == 0 ? 0f : 1f);
     }
 
+    void setCollapsed(boolean value) {
+        collapsed = value;
+        updateToolbar();
+    }
+
     void setLocked(boolean value) {
         locked = value;
         updateToolbar();
@@ -66,6 +71,8 @@ final class CaptionStyle {
         View bar = panel.findViewById(R.id.overlay_top_bar);
         View divider = panel.findViewById(R.id.overlay_divider_line);
         boolean visible = toolbarEnabled && toolbarOpacity > 0 && !locked;
+        boolean move = !locked && !collapsed;
+        panel.findViewById(R.id.overlay_move_handle).setVisibility(move ? View.VISIBLE : View.GONE);
         bar.setVisibility(visible ? View.VISIBLE : View.GONE);
         bar.setAlpha(toolbarOpacity / 100f);
         divider.setVisibility(visible && background > 0 ? View.VISIBLE : View.GONE);
@@ -124,7 +131,7 @@ final class CaptionStyle {
         TextView toolbarLabel = new TextView(c);
         SeekBar opacity = slider(c, box, toolbarLabel, toolbarOpacity);
         TextView hint = new TextView(c);
-        hint.setText("轻点字幕右下角 ⤡ 可切换工具栏，拖动可缩放");
+        hint.setText("拖动左下角四向箭头可移动字幕。右下角 ⤡ 轻点切换工具栏，拖动缩放。");
         hint.setTextSize(13);
         box.addView(hint);
         Runnable previewToolbar = () -> {
