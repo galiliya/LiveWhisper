@@ -4,6 +4,14 @@ All notable changes to **LiveWhisper** (`main`) and **CB's Whispers** (`thai`) a
 
 ---
 
+## v1.2.5 · 2026-12-16 (thai)
+
+- 字幕浮窗支持四向独立旋转、分方向记忆尺寸和位置、收起后恢复到最新字幕，优化锁定穿透（GlobalOverlay、RotatingOverlay、OverlayPose、create_overlay_translation_text、overlay_subtitle_window.xml）。
+- 支持背景和文字独立不透明度、预设、描边和阴影（CaptionStyle、CaptionText、item_overlay_subtitle.xml）。
+- 可选仅在指定前台应用显示，本地判断，默认关闭（ForegroundFilter、MainActivity、dialog_translation_settings.xml、AndroidManifest.xml）。
+
+---
+
 ## [v1.2.4] - 2026-12-14
 - `thai`：离线泰语恢复 450 ms 静音、4.8 秒长句参数，保留 6.5 秒连续讲话保护、三线程 Zipformer 和重叠去重。云端断句不变（AudioCaptureService.java）。
 - `thai`：独立短答不与残句合并，泰中常见应答本地直译，尊重用户词典并保留两句原文上下文。根据明确线索提示直播打字、活动场地和演奏语境（SpeechJoiner.java、LLMTranslate.java、ThaiScene.java）。
