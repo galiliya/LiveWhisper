@@ -225,6 +225,20 @@
         android:textStyle="bold"
         android:visibility="gone" />
 
+    <!-- 独立于文字和顶栏的透明度，使用 GlobalOverlay 的窗口拖动手势。 -->
+    <ImageView
+        android:id="@+id/overlay_move_handle"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:layout_gravity="bottom|start"
+        android:contentDescription="拖动移动字幕窗"
+        android:paddingStart="4dp"
+        android:paddingEnd="22dp"
+        android:paddingTop="20dp"
+        android:paddingBottom="6dp"
+        android:src="@drawable/ic_caption_move"
+        android:visibility="gone" />
+
     <!-- 右下角缩放手柄 -->
     <TextView
         android:id="@+id/overlay_resize_handle"

@@ -6,6 +6,7 @@ All notable changes to **LiveWhisper** (`main`) and **CB's Whispers** (`thai`) a
 
 ## 未发布
 
+- 2026-12-16 · main / thai · 工具栏隐藏或半透明时，左下角提供独立拖动手柄，锁定和收起时隐藏（CaptionStyle、create_overlay_translation_text、overlay_subtitle_window.xml、ic_caption_move.xml）。
 - 2026-12-16 · main / thai · 移除字幕显示范围、使用情况访问权限和应用选择界面（ForegroundFilter、AndroidManifest.xml、MainActivity、dialog_translation_settings.xml）。
 - 浮窗工具栏可独立隐藏和调节不透明度，轻点缩放手柄切换，拖动仍可调整大小（CaptionStyle、GlobalOverlay、create_overlay_translation_text、strings.xml）。
 

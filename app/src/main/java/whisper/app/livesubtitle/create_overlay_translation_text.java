@@ -365,6 +365,7 @@ public class create_overlay_translation_text extends Service {
 
     private void setCollapsed(boolean value) {
         collapsed = value;
+        appearance.setCollapsed(value);
         ((RotatingOverlay) overlay_subtitle_container).turn(value ? 0 : angle);
         overlay_subtitle_container.findViewById(R.id.overlay_panel).setVisibility(value ? View.GONE : View.VISIBLE);
         overlay_subtitle_container.findViewById(R.id.overlay_resize_handle).setVisibility(value ? View.GONE : View.VISIBLE);
