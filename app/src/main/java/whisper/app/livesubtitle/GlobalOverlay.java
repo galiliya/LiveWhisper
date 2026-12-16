@@ -102,6 +102,9 @@ public class GlobalOverlay {
         View.OnTouchListener dragListener = newSimpleOnTouchListener(view, state);
         View.OnTouchListener resizeListener = newResizeTouchListener(view, state);
         setTouchListenerRecursively(view, dragListener, resizeListener);
+        if (view instanceof RotatingOverlay) {
+            ((RotatingOverlay) view).enablePinch(this, dpToPx(200), dpToPx(96));
+        }
     }
 
     public final void updateOverlayBounds(View view, int width, int height, int x, int y) {
@@ -146,6 +149,13 @@ public class GlobalOverlay {
         OverlayState state = mOverlayStates.get(view);
         if (state == null) return null;
         return new int[]{state.layoutParams.x, state.layoutParams.y, state.layoutParams.width, state.layoutParams.height};
+    }
+
+    void savePinchBounds(View view) {
+        OverlayState state = mOverlayStates.get(view);
+        if (state == null || state.onBoundsChangedListener == null) return;
+        WindowManager.LayoutParams lp = state.layoutParams;
+        state.onBoundsChangedListener.onBoundsChanged(view, lp.x, lp.y, lp.width, lp.height);
     }
 
     private int dimension(String name) {

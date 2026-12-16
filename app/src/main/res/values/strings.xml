@@ -69,7 +69,6 @@
     <string name="overlay_mode_bilingual">双语</string>
     <string name="overlay_mode_zh_only">仅译文</string>
     <string name="overlay_scroll_to_bottom">↓ 回到底部</string>
-    <string name="overlay_resize_desc">轻点显示或隐藏工具栏，拖动调整字幕窗大小</string>
     <string name="overlay_close_desc">关闭悬浮字幕</string>
     <string name="overlay_lock_label">锁定</string>
     <string name="overlay_lock_desc">锁定字幕并允许点击穿透</string>
