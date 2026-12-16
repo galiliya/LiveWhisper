@@ -18,5 +18,15 @@ final class OverlayPose {
         return new int[]{w, h, left ? x + width - w : x, top ? y + height - h : y};
     }
 
+    // Bounds are in display coordinates. Keep the point under the initial midpoint stationary.
+    static int[] pinch(int x, int y, int w, int h, float focusX, float focusY,
+                       float scale, int minW, int minH) {
+        int width = Math.max(minW, Math.round(w * scale));
+        int height = Math.max(minH, Math.round(h * scale));
+        int left = x + Math.round((focusX - x) * (1f - (float) width / w));
+        int top = y + Math.round((focusY - y) * (1f - (float) height / h));
+        return new int[]{width, height, left, top};
+    }
+
     private OverlayPose() {}
 }

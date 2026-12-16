@@ -225,20 +225,6 @@
         android:textStyle="bold"
         android:visibility="gone" />
 
-    <!-- 右下角缩放手柄 -->
-    <TextView
-        android:id="@+id/overlay_resize_handle"
-        android:layout_width="40dp"
-        android:layout_height="40dp"
-        android:layout_gravity="bottom|end"
-        android:background="@android:color/transparent"
-        android:contentDescription="@string/overlay_resize_desc"
-        android:gravity="bottom|end"
-        android:paddingEnd="8dp"
-        android:paddingBottom="5dp"
-        android:text="⤡"
-        android:textColor="@color/text_secondary"
-        android:textSize="16sp" />
     <TextView
         android:id="@+id/btn_overlay_expand"
         android:background="@drawable/bg_overlay_window"

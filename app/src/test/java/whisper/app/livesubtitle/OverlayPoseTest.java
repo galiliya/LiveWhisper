@@ -4,6 +4,18 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class OverlayPoseTest {
+    @Test public void pinchKeepsOffCenterFocus() {
+        assertArrayEquals(new int[]{600,300,50,125},
+                OverlayPose.pinch(100,200,400,200,200,350,1.5f,200,96));
+    }
+
+    @Test public void minimumSizeRespectsReadingDirection() {
+        assertArrayEquals(new int[]{96,200,152,300},
+                OverlayPose.pinch(100,200,200,400,200,400,.25f,96,200));
+        assertArrayEquals(new int[]{200,96,200,252},
+                OverlayPose.pinch(100,200,400,200,300,300,.25f,200,96));
+    }
+
     @Test public void separatePositionsAndLegacyKeys() {
         java.util.Set<String> keys = new java.util.HashSet<>();
         for (int angle = 0; angle < 360; angle += 90) {

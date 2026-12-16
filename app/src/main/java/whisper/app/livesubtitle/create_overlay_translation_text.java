@@ -47,8 +47,6 @@ public class create_overlay_translation_text extends Service {
     @SuppressLint("StaticFieldLeak")
     private static TextView overlay_placeholder;
     @SuppressLint("StaticFieldLeak")
-    private static View overlay_resize_handle;
-    @SuppressLint("StaticFieldLeak")
     private static View unlock_pill_view;
     private boolean collapsed;
     private int angle;
@@ -160,7 +158,6 @@ public class create_overlay_translation_text extends Service {
         overlay_status_dot = null;
         overlay_pause_label = null;
         overlay_placeholder = null;
-        overlay_resize_handle = null;
     }
 
     private int[] computeOverlayBounds() {
@@ -272,8 +269,7 @@ public class create_overlay_translation_text extends Service {
         overlay_status_dot = overlay_subtitle_container.findViewById(R.id.view_overlay_status_dot);
         overlay_pause_label = overlay_subtitle_container.findViewById(R.id.text_overlay_pause_label);
         overlay_placeholder = overlay_subtitle_container.findViewById(R.id.text_overlay_placeholder);
-        overlay_resize_handle = overlay_subtitle_container.findViewById(R.id.overlay_resize_handle);
-        overlay_resize_handle.setOnClickListener(v -> appearance.toggleToolbar());
+        ((CaptionScrollView) overlay_subtitle_scroll).setToolbarToggle(appearance::toggleToolbar);
         View lockBtn = overlay_subtitle_container.findViewById(R.id.btn_overlay_lock);
         overlay_subtitle_container.findViewById(R.id.btn_overlay_collapse)
                 .setOnClickListener(v -> setCollapsed(true));
@@ -367,7 +363,6 @@ public class create_overlay_translation_text extends Service {
         collapsed = value;
         ((RotatingOverlay) overlay_subtitle_container).turn(value ? 0 : angle);
         overlay_subtitle_container.findViewById(R.id.overlay_panel).setVisibility(value ? View.GONE : View.VISIBLE);
-        overlay_subtitle_container.findViewById(R.id.overlay_resize_handle).setVisibility(value ? View.GONE : View.VISIBLE);
         overlay_subtitle_container.findViewById(R.id.btn_overlay_expand).setVisibility(value ? View.VISIBLE : View.GONE);
         if (value) {
             overlay_scroll_bottom.setVisibility(View.GONE);
@@ -413,9 +408,6 @@ public class create_overlay_translation_text extends Service {
         isLocked = locked;
         mGlobalOverlay_overlay_translation_text.setTouchable(overlay_subtitle_container, !locked);
         appearance.setLocked(locked);
-        if (overlay_resize_handle != null) {
-            overlay_resize_handle.setVisibility(locked ? View.GONE : View.VISIBLE);
-        }
         if (locked) {
             if (overlay_scroll_bottom != null) overlay_scroll_bottom.setVisibility(View.GONE);
             showUnlockPill();
