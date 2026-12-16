@@ -320,16 +320,6 @@
                 android:layout_marginStart="14dp"
                 android:background="@color/border_default" />
 
-            <TextView
-                android:id="@+id/btn_caption_apps"
-                android:layout_width="match_parent"
-                android:layout_height="48dp"
-                android:paddingHorizontal="14dp"
-                android:gravity="center_vertical"
-                android:text="字幕显示范围 · 选择应用  ›"
-                android:textColor="@color/accent_primary"
-                android:textSize="15sp" />
-
             <!-- 字幕字号三档切换（SwiftUI Segmented Control） -->
             <LinearLayout
                 android:layout_width="match_parent"

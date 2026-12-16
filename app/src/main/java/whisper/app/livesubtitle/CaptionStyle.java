@@ -13,7 +13,8 @@ final class CaptionStyle {
     private final View panel;
     private final LinearLayout list;
     private final GradientDrawable surface;
-    private int background, text;
+    private int background, text, toolbarOpacity;
+    private boolean toolbarEnabled, locked;
     private boolean outline, shadow;
     private AlertDialog dialog;
 
@@ -24,6 +25,8 @@ final class CaptionStyle {
         prefs = LLMTranslate.prefs(panel.getContext());
         background = prefs.getInt("caption_bg", 91);
         text = prefs.getInt("caption_text", 100);
+        toolbarEnabled = prefs.getBoolean("caption_toolbar_enabled", true);
+        toolbarOpacity = prefs.getInt("caption_toolbar_opacity", 100);
         outline = prefs.getBoolean("caption_outline", false);
         shadow = prefs.getBoolean("caption_shadow", false);
         apply();
@@ -42,10 +45,37 @@ final class CaptionStyle {
         if (mark != null) mark.setAlpha(background == 0 ? 0f : 1f);
     }
 
+    void setLocked(boolean value) {
+        locked = value;
+        updateToolbar();
+    }
+
+    void toggleToolbar() {
+        toolbarEnabled = !toolbarEnabled || toolbarOpacity == 0;
+        if (toolbarOpacity == 0) toolbarOpacity = 100;
+        updateToolbar();
+        saveToolbar();
+    }
+
+    private void saveToolbar() {
+        prefs.edit().putBoolean("caption_toolbar_enabled", toolbarEnabled)
+                .putInt("caption_toolbar_opacity", toolbarOpacity).apply();
+    }
+
+    private void updateToolbar() {
+        View bar = panel.findViewById(R.id.overlay_top_bar);
+        View divider = panel.findViewById(R.id.overlay_divider_line);
+        boolean visible = toolbarEnabled && toolbarOpacity > 0 && !locked;
+        bar.setVisibility(visible ? View.VISIBLE : View.GONE);
+        bar.setAlpha(toolbarOpacity / 100f);
+        divider.setVisibility(visible && background > 0 ? View.VISIBLE : View.GONE);
+        divider.setAlpha(bar.getAlpha());
+    }
+
     private void apply() {
         surface.setColor((Math.round(background * 2.55f) << 24) | 0x1c1c1e);
         surface.setStroke(dp(1), (Math.round(background * .47f) << 24) | 0xffffff);
-        panel.findViewById(R.id.overlay_divider_line).setAlpha(background == 0 ? 0 : 1);
+        updateToolbar();
         panel.findViewById(R.id.overlay_subtitle_scroll).setAlpha(text / 100f);
         for (int i = 0; i < list.getChildCount(); i++) styleRow(list.getChildAt(i));
     }
@@ -87,6 +117,35 @@ final class CaptionStyle {
         TextView bgLabel = new TextView(c), textLabel = new TextView(c);
         SeekBar bg = slider(c, box, bgLabel, background);
         SeekBar fg = slider(c, box, textLabel, text);
+        CheckBox toolbar = new CheckBox(c);
+        toolbar.setText("显示顶部工具栏（识别中一行）");
+        toolbar.setChecked(toolbarEnabled && toolbarOpacity > 0);
+        box.addView(toolbar);
+        TextView toolbarLabel = new TextView(c);
+        SeekBar opacity = slider(c, box, toolbarLabel, toolbarOpacity);
+        TextView hint = new TextView(c);
+        hint.setText("轻点字幕右下角 ⤡ 可切换工具栏，拖动可缩放");
+        hint.setTextSize(13);
+        box.addView(hint);
+        Runnable previewToolbar = () -> {
+            toolbarOpacity = opacity.getProgress();
+            toolbarEnabled = toolbar.isChecked();
+            toolbarLabel.setText("工具栏不透明度    " + toolbarOpacity + "%");
+            updateToolbar();
+        };
+        toolbar.setOnCheckedChangeListener((v, checked) -> {
+            if (checked && opacity.getProgress() == 0) opacity.setProgress(100);
+            previewToolbar.run();
+        });
+        opacity.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar bar, int value, boolean user) {
+                toolbar.setChecked(value > 0);
+                previewToolbar.run();
+            }
+            public void onStartTrackingTouch(SeekBar bar) {}
+            public void onStopTrackingTouch(SeekBar bar) {}
+        });
+        previewToolbar.run();
         LinearLayout effects = new LinearLayout(c);
         box.addView(effects);
         CheckBox stroke = new CheckBox(c), shade = new CheckBox(c);
@@ -138,12 +197,15 @@ final class CaptionStyle {
                 .setNeutralButton("恢复默认", null).setPositiveButton("完成", null).create();
         dialog.getWindow().setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY);
         dialog.setOnDismissListener(d -> {
+            saveToolbar();
             prefs.edit().putInt("caption_bg", background).putInt("caption_text", text)
                     .putBoolean("caption_outline", outline).putBoolean("caption_shadow", shadow).apply();
             dialog = null;
         });
         dialog.show();
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
+            toolbar.setChecked(true);
+            opacity.setProgress(100);
             bg.setProgress(91);
             fg.setProgress(100);
             stroke.setChecked(false);

@@ -395,6 +395,8 @@ public class GlobalOverlay {
         return new View.OnTouchListener() {
             private final int minWidth = dpToPx(120);
             private final int minHeight = dpToPx(64);
+            private final int slop = ViewConfiguration.get(mContext).getScaledTouchSlop();
+            private boolean resizing;
             private int startX, startY;
             private int startWidth;
             private int startHeight;
@@ -406,6 +408,7 @@ public class GlobalOverlay {
             public boolean onTouch(View v, MotionEvent event) {
                 switch (event.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
+                        resizing = false;
                         startX = state.layoutParams.x;
                         startY = state.layoutParams.y;
                         startWidth = state.layoutParams.width > 0
@@ -425,6 +428,8 @@ public class GlobalOverlay {
                     case MotionEvent.ACTION_MOVE:
                         int deltaX = (int) (event.getRawX() - startTouchX);
                         int deltaY = (int) (event.getRawY() - startTouchY);
+                        if (!resizing && Math.hypot(deltaX, deltaY) <= slop) return true;
+                        resizing = true;
                         int angle = overlayView instanceof RotatingOverlay ? ((RotatingOverlay) overlayView).angle : 0;
                         boolean swap = OverlayPose.sideways(angle);
                         int w = overlayView instanceof RotatingOverlay ? dpToPx(200) : minWidth;
@@ -440,6 +445,11 @@ public class GlobalOverlay {
                         return true;
 
                     case MotionEvent.ACTION_UP:
+                        if (!resizing) {
+                            if (Math.hypot(event.getRawX() - startTouchX, event.getRawY() - startTouchY) <= slop)
+                                v.performClick();
+                            return true;
+                        }
                         if (state.onBoundsChangedListener != null) {
                             state.onBoundsChangedListener.onBoundsChanged(
                                     overlayView,
