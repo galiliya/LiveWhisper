@@ -1114,7 +1114,6 @@ public class MainActivity extends AppCompatActivity {
         EditText etCloudAsrModel = view.findViewById(R.id.input_cloud_asr_model);
         bindPasswordToggle(etCloudAsrKey, btnCloudAsrToggleKey);
         TextView btnFontSmall = view.findViewById(R.id.btn_font_small);
-        view.findViewById(R.id.btn_caption_apps).setOnClickListener(v -> ForegroundFilter.choose(this));
         TextView btnFontMedium = view.findViewById(R.id.btn_font_medium);
         TextView btnFontLarge = view.findViewById(R.id.btn_font_large);
         LinearLayout profilesContainer = view.findViewById(R.id.container_llm_profiles);

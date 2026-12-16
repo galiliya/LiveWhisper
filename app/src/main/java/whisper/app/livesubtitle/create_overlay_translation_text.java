@@ -47,26 +47,22 @@ public class create_overlay_translation_text extends Service {
     @SuppressLint("StaticFieldLeak")
     private static TextView overlay_placeholder;
     @SuppressLint("StaticFieldLeak")
-    private static View overlay_top_bar;
-    @SuppressLint("StaticFieldLeak")
     private static View overlay_resize_handle;
     @SuppressLint("StaticFieldLeak")
     private static View unlock_pill_view;
     private boolean collapsed;
     private int angle;
     private CaptionStyle appearance;
-    private ForegroundFilter filter;
-    private boolean allowed = true, requested = true;
+    private boolean requested = true;
 
     private void refreshVisibility() {
-        boolean show = allowed && requested;
-        int visibility = show ? View.VISIBLE : View.GONE;
+        int visibility = requested ? View.VISIBLE : View.GONE;
         if (overlay_subtitle_container == null) return;
-        if (!show) appearance.dismiss();
+        if (!requested) appearance.dismiss();
         if (unlock_pill_view != null) unlock_pill_view.setVisibility(visibility);
         if (overlay_subtitle_container.getVisibility() == visibility) return;
         overlay_subtitle_container.setVisibility(visibility);
-        if (show && !collapsed) followLatest();
+        if (requested && !collapsed) followLatest();
     }
 
     private void followLatest() {
@@ -144,7 +140,6 @@ public class create_overlay_translation_text extends Service {
     @Override
     public void onDestroy() {
         clearPreview();
-        if (filter != null) filter.stop();
         if (appearance != null) appearance.dismiss();
         super.onDestroy();
         removeUnlockPill();
@@ -167,7 +162,6 @@ public class create_overlay_translation_text extends Service {
         overlay_status_dot = null;
         overlay_pause_label = null;
         overlay_placeholder = null;
-        overlay_top_bar = null;
         overlay_resize_handle = null;
     }
 
@@ -262,7 +256,6 @@ public class create_overlay_translation_text extends Service {
 
     @SuppressLint("InflateParams")
     private void create_translation_text_windowInternal() {
-        if (filter != null) filter.stop();
         if (appearance != null) appearance.dismiss();
         mGlobalOverlay_overlay_translation_text = new GlobalOverlay(this);
         LayoutInflater layoutInflater = (LayoutInflater) this.getSystemService(Context.LAYOUT_INFLATER_SERVICE);
@@ -281,8 +274,8 @@ public class create_overlay_translation_text extends Service {
         overlay_status_dot = overlay_subtitle_container.findViewById(R.id.view_overlay_status_dot);
         overlay_pause_label = overlay_subtitle_container.findViewById(R.id.text_overlay_pause_label);
         overlay_placeholder = overlay_subtitle_container.findViewById(R.id.text_overlay_placeholder);
-        overlay_top_bar = overlay_subtitle_container.findViewById(R.id.overlay_top_bar);
         overlay_resize_handle = overlay_subtitle_container.findViewById(R.id.overlay_resize_handle);
+        overlay_resize_handle.setOnClickListener(v -> appearance.toggleToolbar());
         View lockBtn = overlay_subtitle_container.findViewById(R.id.btn_overlay_lock);
         overlay_subtitle_container.findViewById(R.id.btn_overlay_collapse)
                 .setOnClickListener(v -> setCollapsed(true));
@@ -368,10 +361,7 @@ public class create_overlay_translation_text extends Service {
                 (v, x, y, w, h) -> { if (!collapsed) saveOverlayBounds(x, y, w, h); }
         );
 
-        filter = new ForegroundFilter(this, visible -> {
-            allowed = visible;
-            refreshVisibility();
-        });
+        refreshVisibility();
         refreshPauseStateInternal();
     }
 
@@ -424,9 +414,7 @@ public class create_overlay_translation_text extends Service {
         if (mGlobalOverlay_overlay_translation_text == null || overlay_subtitle_container == null) return;
         isLocked = locked;
         mGlobalOverlay_overlay_translation_text.setTouchable(overlay_subtitle_container, !locked);
-        if (overlay_top_bar != null) {
-            overlay_top_bar.setVisibility(locked ? View.GONE : View.VISIBLE);
-        }
+        appearance.setLocked(locked);
         if (overlay_resize_handle != null) {
             overlay_resize_handle.setVisibility(locked ? View.GONE : View.VISIBLE);
         }
@@ -459,7 +447,7 @@ public class create_overlay_translation_text extends Service {
         int pillY = bounds != null ? Math.max(dp(32), bounds[1] - pillH - dp(6)) : dp(64);
 
         unlock_pill_view = pill;
-        if (!allowed || !requested) pill.setVisibility(View.GONE);
+        if (!requested) pill.setVisibility(View.GONE);
         mGlobalOverlay_overlay_translation_text.addOverlayView(
                 pill,
                 pillW,
