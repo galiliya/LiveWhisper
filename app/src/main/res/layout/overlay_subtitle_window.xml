@@ -169,7 +169,7 @@
             android:background="@color/overlay_divider" />
 
         <!-- 可滚动双语字幕历史（紧贴顶栏自然排布，无上方留白） -->
-        <ScrollView
+        <whisper.app.livesubtitle.CaptionScrollView
             android:id="@+id/overlay_subtitle_scroll"
             android:layout_width="match_parent"
             android:layout_height="0dp"
@@ -200,7 +200,7 @@
                     android:textColor="@color/text_secondary"
                     android:textSize="14sp" />
             </LinearLayout>
-        </ScrollView>
+        </whisper.app.livesubtitle.CaptionScrollView>
     </LinearLayout>
 
     <!-- 回到底部悬浮胶囊 -->
@@ -223,20 +223,6 @@
         android:textColor="@color/text_on_accent"
         android:textSize="12sp"
         android:textStyle="bold"
-        android:visibility="gone" />
-
-    <!-- 独立于文字和顶栏的透明度，使用 GlobalOverlay 的窗口拖动手势。 -->
-    <ImageView
-        android:id="@+id/overlay_move_handle"
-        android:layout_width="48dp"
-        android:layout_height="48dp"
-        android:layout_gravity="bottom|start"
-        android:contentDescription="拖动移动字幕窗"
-        android:paddingStart="6dp"
-        android:paddingEnd="20dp"
-        android:paddingTop="13dp"
-        android:paddingBottom="13dp"
-        android:src="@drawable/ic_caption_move"
         android:visibility="gone" />
 
     <!-- 右下角缩放手柄 -->

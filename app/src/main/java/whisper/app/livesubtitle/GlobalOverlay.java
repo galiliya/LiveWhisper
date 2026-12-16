@@ -253,6 +253,11 @@ public class GlobalOverlay {
             return;
         }
 
+        if (view instanceof CaptionScrollView) {
+            ((CaptionScrollView) view).setWindowDragListener(dragListener);
+            return;
+        }
+
         // Interactive subtitle controls must keep their own touch handling.
         if (view.getId() == R.id.overlay_actions
                 || view.getId() == R.id.overlay_subtitle_scroll
