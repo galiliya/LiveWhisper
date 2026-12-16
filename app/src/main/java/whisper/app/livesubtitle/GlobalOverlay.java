@@ -103,7 +103,7 @@ public class GlobalOverlay {
         View.OnTouchListener resizeListener = newResizeTouchListener(view, state);
         setTouchListenerRecursively(view, dragListener, resizeListener);
         if (view instanceof RotatingOverlay) {
-            ((RotatingOverlay) view).enablePinch(this, dpToPx(200), dpToPx(96));
+            ((RotatingOverlay) view).enableResize(this, dpToPx(200), dpToPx(96));
         }
     }
 
@@ -151,7 +151,7 @@ public class GlobalOverlay {
         return new int[]{state.layoutParams.x, state.layoutParams.y, state.layoutParams.width, state.layoutParams.height};
     }
 
-    void savePinchBounds(View view) {
+    void saveResizeBounds(View view) {
         OverlayState state = mOverlayStates.get(view);
         if (state == null || state.onBoundsChangedListener == null) return;
         WindowManager.LayoutParams lp = state.layoutParams;
@@ -163,7 +163,7 @@ public class GlobalOverlay {
         return id != 0 ? mContext.getResources().getDimensionPixelSize(id) : 0;
     }
 
-    private void clampBounds(View view, OverlayState state, int width, int height, int x, int y) {
+    Rect safeFrame() {
         int screenW;
         int screenH;
         int insetLeft = 0;
@@ -203,8 +203,14 @@ public class GlobalOverlay {
         }
         // Gesture navigation may have no navigation-bar inset (e.g. hidden indicator on MIUI).
         insetBottom = Math.max(insetBottom, dpToPx(28));
-        int safeW = Math.max(1, screenW - insetLeft - insetRight);
-        int safeH = Math.max(1, screenH - insetTop - insetBottom);
+        return new Rect(insetLeft, insetTop, Math.max(insetLeft + 1, screenW - insetRight),
+                Math.max(insetTop + 1, screenH - insetBottom));
+    }
+
+    private void clampBounds(View view, OverlayState state, int width, int height, int x, int y) {
+        Rect frame = safeFrame();
+        int insetLeft = frame.left, insetTop = frame.top;
+        int safeW = frame.width(), safeH = frame.height();
         int fittedW = width > 0 ? OverlayGeometry.fitSize(width, safeW)
                 : Math.min(view.getWidth(), safeW);
         int fittedH = height > 0 ? OverlayGeometry.fitSize(height, safeH)

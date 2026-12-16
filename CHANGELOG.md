@@ -4,6 +4,12 @@ All notable changes to **LiveWhisper** (`main`) and **CB's Whispers** (`thai`) a
 
 ---
 
+## 未发布
+
+- 2026-12-16 · main / thai · 字幕窗支持隐形边缘拖拽。左右调宽、上下调高、四角自由缩放，固定对边，保留中心手势与双指缩放（RotatingOverlay、GlobalOverlay、OverlayPose、CaptionStyle、OverlayPoseTest）。
+
+---
+
 ## v1.2.6 · 2026-12-16 (thai)
 
 - 双击字幕显示或隐藏工具栏，工具栏不透明度可单独调节。背景设为 0% 并隐藏工具栏后，正常跟随时只显示字幕（CaptionStyle、create_overlay_translation_text、overlay_subtitle_window.xml、strings.xml）。

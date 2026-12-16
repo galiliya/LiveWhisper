@@ -28,5 +28,27 @@ final class OverlayPose {
         return new int[]{width, height, left, top};
     }
 
+    static final int LEFT = 1, RIGHT = 2, TOP = 4, BOTTOM = 8;
+
+    // Physical edges: rotation changes minimum dimensions, never the direction of a drag.
+    static int hit(float x, float y, int w, int h, int edge, int corner) {
+        int horizontal = x <= corner ? LEFT : x >= w - corner ? RIGHT : 0;
+        int vertical = y <= corner ? TOP : y >= h - corner ? BOTTOM : 0;
+        if (horizontal != 0 && vertical != 0) return horizontal | vertical;
+        if (x <= edge || x >= w - edge) return horizontal;
+        if (y <= edge || y >= h - edge) return vertical;
+        return 0;
+    }
+
+    static int[] stretch(int edges, int[] bounds, int dx, int dy, int minW, int minH,
+                         int left, int top, int right, int bottom) {
+        int x = bounds[0], y = bounds[1], r = x + bounds[2], b = y + bounds[3];
+        if ((edges & LEFT) != 0) x = Math.max(left, Math.min(x + dx, r - minW));
+        if ((edges & RIGHT) != 0) r = Math.min(right, Math.max(r + dx, x + minW));
+        if ((edges & TOP) != 0) y = Math.max(top, Math.min(y + dy, b - minH));
+        if ((edges & BOTTOM) != 0) b = Math.min(bottom, Math.max(b + dy, y + minH));
+        return new int[]{r - x, b - y, x, y};
+    }
+
     private OverlayPose() {}
 }
