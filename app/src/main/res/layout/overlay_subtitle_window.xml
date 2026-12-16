@@ -232,10 +232,10 @@
         android:layout_height="48dp"
         android:layout_gravity="bottom|start"
         android:contentDescription="拖动移动字幕窗"
-        android:paddingStart="4dp"
-        android:paddingEnd="22dp"
-        android:paddingTop="20dp"
-        android:paddingBottom="6dp"
+        android:paddingStart="6dp"
+        android:paddingEnd="20dp"
+        android:paddingTop="13dp"
+        android:paddingBottom="13dp"
         android:src="@drawable/ic_caption_move"
         android:visibility="gone" />
 
